@@ -59,6 +59,15 @@
   .kv { display:grid; grid-template-columns:150px 1fr; gap:5px 10px; font-size:13px; }
   .kv .k { color:var(--mut); }
   .acoes { display:flex; gap:4px; flex-wrap:wrap; }
+  .painelgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  .pcard { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:14px 16px; cursor:pointer; }
+  .pcard:hover { border-color:var(--acc); }
+  .pcard .n { font-size:28px; font-weight:700; }
+  .pcard .r { color:var(--mut); font-size:13px; margin-top:2px; }
+  .pcard.alerta .n { color:#e55; }
+  .diffrow td { vertical-align:top; }
+  .diff-old { color:#e77; text-decoration:line-through; }
+  .diff-new { color:#6c6; }
 </style>
 </head>
 <body>
@@ -77,7 +86,8 @@
   </div>
 </header>
 <nav>
-  <button data-tab="consulta" class="on">Consulta</button>
+  <button data-tab="painel" class="on">Painel</button>
+  <button data-tab="consulta">Consulta</button>
   <button data-tab="nova">Nova solicitação</button>
   <button data-tab="importar">Importar MT671</button>
   <button data-tab="eq3">Pendências EQ3</button>
@@ -91,7 +101,14 @@
 <main>
   <div id="msg" class="msg"></div>
 
-  <section data-pane="consulta">
+  <section data-pane="painel">
+    <div class="card">
+      <h2>Painel <span class="mut">(visão geral da carteira)</span></h2>
+      <div id="painel_cards" class="painelgrid" style="margin-top:12px"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="consulta" hidden>
     <div class="card">
       <div class="row">
         <div><label>BIC <span class="mut">(opcional)</span></label><input id="q_bic" placeholder="DEUTDEFF"></div>
@@ -99,7 +116,11 @@
         <div><label>Moeda <span class="mut">(ISO 4217)</span></label><select id="q_moeda"><option value="">— todas —</option></select></div>
         <div><label>Produto <span class="mut">(:22F:)</span></label><select id="q_produto"><option value="">— todos —</option></select></div>
       </div>
-      <button class="act" onclick="buscar()">Consultar</button>
+      <div class="acoes" style="margin-top:4px">
+        <button class="act" style="margin:0" onclick="buscar()">Consultar</button>
+        <button class="sm" onclick="exportar('csv')">Exportar CSV</button>
+        <button class="sm" onclick="exportar('json')">Exportar JSON</button>
+      </div>
     </div>
     <div class="card"><div id="tabela_consulta"><p class="mut">Clique em <b>Consultar</b> para ver todas as SSIs, ou filtre por BIC, moeda e/ou produto.</p></div></div>
   </section>
@@ -326,6 +347,7 @@ function aposLogin() {
   document.querySelector('nav').style.display = '';
   document.querySelector('main').style.display = '';
   if (!_refDataLoaded) { _refDataLoaded = true; carregarProdutos(); carregarMoedas(); }
+  carregarPainel();
   atualizarBadgeAlertas();
   clearInterval(window._alertaTimer);
   window._alertaTimer = setInterval(atualizarBadgeAlertas, 30000);
@@ -546,7 +568,9 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'audit') carregarAudit();
   if (b.dataset.tab === 'alertas') carregarAlertas();
   if (b.dataset.tab === 'usuarios') carregarUsuarios();
+  if (b.dataset.tab === 'painel') carregarPainel();
 });
+function irParaAba(tab) { const b = document.querySelector('nav button[data-tab=' + tab + ']'); if (b) b.click(); }
 
 function personaLabel(p) {
   if (!p) return '';
@@ -598,6 +622,7 @@ async function buscar() {
         <td><span class="badge b-${s.origem}">${s.origem}</span></td>
         <td><div class="acoes">
           <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
+          <button class="sm" onclick="verVersoes(${s.id})">versões</button>
           <button class="sm" onclick="carregarParaEdicao(${s.id})">editar</button>
           <button class="sm no" onclick="excluir(${s.id})">excluir</button>
         </div></td></tr>`).join('')}</tbody></table>`;
@@ -961,6 +986,81 @@ async function salvarUsuario() {
     document.querySelectorAll('#u_papeis_chk input').forEach(c => c.checked = false);
     carregarUsuarios();
   } catch (e) { flash(e.message, false); }
+}
+
+// ---- Painel (dashboard) ----
+async function carregarPainel() {
+  try {
+    const d = await api('GET', '/api/v1/dashboard');
+    const card = (n, rot, aba, alerta) =>
+      `<div class="pcard${alerta && n > 0 ? ' alerta' : ''}" onclick="irParaAba('${aba}')"><div class="n">${n}</div><div class="r">${rot}</div></div>`;
+    $('#painel_cards').innerHTML =
+      card(d.ssi_ativas, 'SSIs vigentes', 'consulta') +
+      card(d.ssi_nostro, 'Nostro', 'consulta') +
+      card(d.ssi_vostro, 'Vostro', 'consulta') +
+      card(d.sem_eq3, 'Pendências EQ3', 'eq3', true) +
+      card(d.mt670_pendentes, 'MT670 a enviar', 'mt670', true) +
+      card(d.solic_pendentes, 'Aprovações pendentes', 'solic', true) +
+      card(d.sancoes, 'BICs em sanção', 'sancoes') +
+      card(d.alertas_nao_lidos, 'Alertas não lidos', 'alertas', true) +
+      card(d.ssi_total, 'Total (histórico)', 'consulta');
+  } catch (e) { $('#painel_cards').innerHTML = '<p class=mut>' + e.message + '</p>'; }
+}
+
+// ---- Exportação ----
+// Baixa via fetch+blob para poder enviar o Bearer (um link direto não leva header).
+async function exportar(formato) {
+  const p = new URLSearchParams();
+  ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  p.set('formato', formato);
+  try {
+    const r = await fetch('/api/v1/ssi/export?' + p.toString(), { headers: cabecalhos({}) });
+    if (!r.ok) { tratar401(r.status); throw new Error('HTTP ' + r.status); }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ssi-export.' + formato;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { flash('Falha ao exportar: ' + e.message, false); }
+}
+
+// ---- Versões (histórico + diff) ----
+async function verVersoes(id) {
+  try {
+    const vs = await api('GET', '/api/v1/ssi/' + id + '/versoes');
+    if (!vs || !vs.length) { abrirModal('<p class=mut>Sem versões registradas.</p>'); return; }
+    const resumo = s => ({
+      BIC: s.bic, Tipo: s.tipo, EQ3: s.eq3 || '—', Moeda: s.moeda,
+      Produtos: (s.produtos || []).join(' '), Preferência: s.preferencia,
+      Status: s.status, Banqueiro: (s.banqueiro && s.banqueiro.bic) || '—',
+      Beneficiário: (s.beneficiario && s.beneficiario.bic) || '—',
+      'Vigência de': s.vigente_de || '—', 'Vigência até': s.vigente_ate || '—',
+      Instruções: s.instrucoes || '—'
+    });
+    let html = `<h2 style="margin-top:0">Histórico da SSI #${id} <span class="mut">(${vs.length} versão/versões)</span></h2>`;
+    vs.forEach((v, i) => {
+      const atual = resumo(v.snapshot);
+      const ant = i > 0 ? resumo(vs[i - 1].snapshot) : null;
+      const linhas = Object.keys(atual).map(k => {
+        const now = atual[k], prev = ant ? ant[k] : null;
+        const mudou = ant && String(prev) !== String(now);
+        const valor = mudou
+          ? `<span class="diff-old">${escHtml(String(prev))}</span> → <span class="diff-new">${escHtml(String(now))}</span>`
+          : escHtml(String(now));
+        return `<tr class="diffrow"><td class="mut" style="width:120px">${k}</td><td>${valor}</td></tr>`;
+      }).join('');
+      html += `<div class="bloco"><div style="display:flex;justify-content:space-between">
+        <b>v${v.versao}</b>
+        <span class="mut">${new Date(v.criado_em).toLocaleString('pt-BR')} · ${escHtml(v.origem || '')}${v.ref_mensagem ? ' · ' + escHtml(v.ref_mensagem) : ''} · ${escHtml(v.criado_por || '')}</span>
+      </div><table style="margin-top:6px"><tbody>${linhas}</tbody></table></div>`;
+    });
+    abrirModal(html);
+  } catch (e) { flash(e.message, false); }
+}
+function abrirModal(html) {
+  $('#modal_body').innerHTML = html + '<div class="acoes" style="margin-top:12px"><button class="sm" onclick="fecharModal()">Fechar</button></div>';
+  $('#modal').hidden = false;
 }
 
 bootAuth();

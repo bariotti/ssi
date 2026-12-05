@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,7 +38,9 @@ func (h *Handler) Rotas() http.Handler {
 	mux.HandleFunc("/api/v1/usuarios", h.usuariosColecao)
 	mux.HandleFunc("/api/v1/alertas", h.alertasColecao)
 	mux.HandleFunc("/api/v1/alertas/", h.alertasItem)
+	mux.HandleFunc("/api/v1/dashboard", h.dashboard)
 	mux.HandleFunc("/api/v1/ssi", h.ssiColecao)
+	mux.HandleFunc("/api/v1/ssi/export", h.ssiExport)
 	mux.HandleFunc("/api/v1/ssi/importar-mt671", h.importarMT671)
 	mux.HandleFunc("/api/v1/mt671/preview", h.mt671Preview)
 	mux.HandleFunc("/api/v1/ssi/", h.ssiItem)
@@ -65,6 +68,50 @@ func (h *Handler) raiz(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(h.ui)
+}
+
+// GET /api/v1/dashboard — contadores agregados para o painel inicial.
+func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	res, err := h.svc.Resumo()
+	h.resp(w, res, err, http.StatusOK)
+}
+
+// GET /api/v1/ssi/export?formato=csv|json&bic=&moeda=&produto=&todos=
+// Exporta o conjunto consultado (mesmos filtros de /api/v1/ssi).
+func (h *Handler) ssiExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	q := r.URL.Query()
+	lista, err := h.svc.Consultar(q.Get("bic"), q.Get("moeda"), q.Get("produto"), q.Get("eq3"), q.Get("sem_eq3") == "1", q.Get("todos") == "1")
+	if err != nil {
+		h.resp(w, nil, err, http.StatusOK)
+		return
+	}
+	if strings.ToLower(q.Get("formato")) == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="ssi-export.json"`)
+		json.NewEncoder(w).Encode(lista)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="ssi-export.csv"`)
+	cw := csv.NewWriter(w)
+	cw.Write([]string{"id", "bic", "tipo", "eq3", "moeda", "produtos", "preferencia", "banqueiro", "beneficiario", "vigente_de", "vigente_ate", "status", "origem"})
+	for _, s := range lista {
+		cw.Write([]string{
+			strconv.FormatInt(s.ID, 10), s.BIC, s.Tipo, s.EQ3, s.Moeda,
+			strings.Join(s.Produtos, " "), s.Preferencia,
+			s.Banqueiro.BIC, s.Beneficiario.BIC,
+			s.VigenteDe, s.VigenteAte, s.Status, s.Origem,
+		})
+	}
+	cw.Flush()
 }
 
 // GET /api/v1/ssi?bic=&moeda=&produto=&todos=  |  POST /api/v1/ssi (solicitar cadastro)

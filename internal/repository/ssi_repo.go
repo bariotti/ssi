@@ -209,6 +209,42 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 	return out, nil
 }
 
+// Resumo agrega contadores para o painel inicial (dashboard).
+func (r *Repo) Resumo() (map[string]int, error) {
+	hoje := time.Now().UTC().Format("2006-01-02")
+	um := func(q string, args ...any) (int, error) {
+		var n int
+		err := r.db.QueryRow(q, args...).Scan(&n)
+		return n, err
+	}
+	res := map[string]int{}
+	type par struct {
+		chave string
+		q     string
+		args  []any
+	}
+	vigente := "status='" + model.SSIAtiva + "' AND (vigente_de='' OR vigente_de<=?) AND (vigente_ate='' OR vigente_ate>=?)"
+	consultas := []par{
+		{"ssi_total", "SELECT COUNT(*) FROM ssi", nil},
+		{"ssi_ativas", "SELECT COUNT(*) FROM ssi WHERE " + vigente, []any{hoje, hoje}},
+		{"ssi_nostro", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
+		{"ssi_vostro", "SELECT COUNT(*) FROM ssi WHERE tipo<>? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
+		{"sem_eq3", "SELECT COUNT(*) FROM ssi WHERE (eq3 IS NULL OR eq3='') AND tipo<>? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
+		{"mt670_pendentes", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND mt670_pendente=1 AND status=?", []any{model.SSINostro, model.SSIAtiva}},
+		{"solic_pendentes", "SELECT COUNT(*) FROM solicitacao WHERE status=?", []any{model.SolicPendente}},
+		{"sancoes", "SELECT COUNT(*) FROM bic_bloqueado", nil},
+		{"alertas_nao_lidos", "SELECT COUNT(*) FROM alerta WHERE lido=0", nil},
+	}
+	for _, c := range consultas {
+		n, err := um(c.q, c.args...)
+		if err != nil {
+			return nil, err
+		}
+		res[c.chave] = n
+	}
+	return res, nil
+}
+
 // ObterPorID carrega uma SSI com a cadeia de intermediários.
 func (r *Repo) ObterPorID(id int64) (*model.SSI, error) {
 	row := r.db.QueryRow("SELECT "+colunasSSI+" FROM ssi WHERE id=?", id)

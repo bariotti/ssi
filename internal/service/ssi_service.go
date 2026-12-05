@@ -24,6 +24,7 @@ func (s *Service) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInat
 	return s.repo.Consultar(bic, moeda, produto, eq3, semEQ3, incluirInativas)
 }
 func (s *Service) Obter(id int64) (*model.SSI, error)      { return s.repo.ObterPorID(id) }
+func (s *Service) Resumo() (map[string]int, error)         { return s.repo.Resumo() }
 func (s *Service) Versoes(id int64) ([]model.Versao, error) { return s.repo.ListarVersoes(id) }
 func (s *Service) Auditoria(limite int) ([]model.EventoAuditoria, error) {
 	return s.repo.ListarAuditoria(limite)
