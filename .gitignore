@@ -1,0 +1,10 @@
+# Binários de build
+/ssi.exe
+*.exe
+
+# Bancos de dados locais (dados de runtime/teste; o schema está no código)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/ssi.db-*

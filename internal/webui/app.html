@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSI — Contrapartes</title>
+<style>
+  :root { --bg:#191a1d; --card:#232429; --mut:#9a9aa5; --fg:#e8e8ec; --acc:#5b8def; --ok:#4ade80; --err:#f87171; --warn:#f59e0b; --line:#35363d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--fg); font-size:14px; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
+  header .u { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  nav { display:flex; gap:4px; padding:10px 20px 0; flex-wrap:wrap; }
+  nav button { background:none; border:none; color:var(--mut); padding:8px 14px; cursor:pointer; border-radius:8px 8px 0 0; font-size:14px; }
+  nav button.on { color:var(--fg); background:var(--card); }
+  main { padding:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .bloco { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .blocotit { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--acc); margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  .blocotit .n { background:var(--acc); color:#06283d; width:20px; height:20px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; }
+  .sub { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:8px; }
+  label { display:block; font-size:12px; color:var(--mut); margin:8px 0 3px; }
+  input, select, textarea { width:100%; background:var(--bg); border:1px solid var(--line); color:var(--fg); border-radius:7px; padding:8px; font-size:13px; font-family:inherit; }
+  .sub input, .sub select { background:var(--card); }
+  .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  button.act { background:var(--acc); color:#06283d; border:none; border-radius:8px; padding:9px 16px; font-weight:600; cursor:pointer; margin-top:12px; }
+  button.sm { padding:5px 10px; font-size:12px; margin:0; border-radius:6px; cursor:pointer; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  button.ok { background:var(--ok); color:#052e16; border:none; }
+  button.no { background:var(--err); color:#450a0a; border:none; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .prodall { display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px; cursor:pointer; background:var(--bg); }
+  .prodgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:8px; }
+  .prodfam { border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .prodfamhead { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+  .famtag { font-size:10px; color:var(--mut); border:1px solid var(--line); border-radius:20px; padding:1px 6px; }
+  .prodkids { display:flex; flex-direction:column; gap:2px; padding-left:12px; border-left:2px solid var(--line); }
+  .prodopt { display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer; }
+  .prodopt input { width:auto; margin:0; }
+  .prodopt.disabled { opacity:.4; }
+  .prodresumo { margin-top:10px; display:flex; gap:4px; flex-wrap:wrap; align-items:center; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase; }
+  .badge { font-size:11px; padding:2px 7px; border-radius:20px; border:1px solid var(--line); }
+  .b-MT671 { color:var(--acc); border-color:var(--acc); }
+  .b-MANUAL { color:var(--warn); border-color:var(--warn); }
+  .pill { font-size:11px; padding:2px 8px; border-radius:20px; background:var(--bg); border:1px solid var(--line); }
+  .msg { padding:9px 12px; border-radius:8px; margin-bottom:12px; display:none; }
+  .msg.ok { background:#052e16; color:#86efac; display:block; }
+  .msg.err { background:#450a0a; color:#fca5a5; display:block; }
+  .mut { color:var(--mut); }
+  h2 { font-size:14px; margin:0 0 10px; }
+  code { background:var(--bg); padding:1px 5px; border-radius:4px; font-size:12px; }
+  .modalov { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:flex-start; justify-content:center; padding:40px 16px; overflow:auto; z-index:50; }
+  .modalov[hidden] { display:none; }
+  .modalbox { background:var(--card); border:1px solid var(--line); border-radius:12px; max-width:760px; width:100%; padding:18px; }
+  pre.msg671 { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; font-size:12px; white-space:pre-wrap; max-height:320px; }
+  .kv { display:grid; grid-template-columns:150px 1fr; gap:5px 10px; font-size:13px; }
+  .kv .k { color:var(--mut); }
+  .acoes { display:flex; gap:4px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚙️ SSI — Standing Settlement Instructions</h1>
+  <div class="u">
+    <span class="mut">Usuário</span>
+    <input id="usuario" style="width:140px" placeholder="seu login" />
+  </div>
+</header>
+<nav>
+  <button data-tab="consulta" class="on">Consulta</button>
+  <button data-tab="nova">Nova solicitação</button>
+  <button data-tab="importar">Importar MT671</button>
+  <button data-tab="eq3">Pendências EQ3</button>
+  <button data-tab="mt670">SSI Nostro (MT670)</button>
+  <button data-tab="solic">Solicitações</button>
+  <button data-tab="audit">Auditoria</button>
+</nav>
+<main>
+  <div id="msg" class="msg"></div>
+
+  <section data-pane="consulta">
+    <div class="card">
+      <div class="row">
+        <div><label>BIC <span class="mut">(opcional)</span></label><input id="q_bic" placeholder="DEUTDEFF"></div>
+        <div><label>ID EQ3 <span class="mut">(opcional)</span></label><input id="q_eq3" placeholder="EQ3-0001"></div>
+        <div><label>Moeda <span class="mut">(ISO 4217)</span></label><select id="q_moeda"><option value="">— todas —</option></select></div>
+        <div><label>Produto <span class="mut">(:22F:)</span></label><select id="q_produto"><option value="">— todos —</option></select></div>
+      </div>
+      <button class="act" onclick="buscar()">Consultar</button>
+    </div>
+    <div class="card"><div id="tabela_consulta"><p class="mut">Clique em <b>Consultar</b> para ver todas as SSIs, ou filtre por BIC, moeda e/ou produto.</p></div></div>
+  </section>
+
+  <section data-pane="nova" hidden>
+    <h2 id="form_tit" style="margin-bottom:14px">Solicitar cadastro de SSI <span class="mut">(entra como pendente → aprovação 4 olhos)</span></h2>
+
+    <div class="bloco">
+      <div class="blocotit"><span class="n">1</span> Identificação</div>
+      <div class="row">
+        <div><label>BIC (contraparte) *</label><input id="f_bic" onblur="atualizarChave()"></div>
+        <div><label>Moeda * <span class="mut">(ISO 4217)</span></label><select id="f_moeda" onchange="atualizarChave()"><option value="">— selecione —</option></select></div>
+      </div>
+      <label>Produto(s) a que a SSI se aplica <span class="mut">(:22F — marque um ou mais; vazio = todos)</span></label>
+      <div id="f_produtos" style="margin-top:4px"></div>
+      <label style="margin-top:12px">Preferência <span class="mut">(:22F::PREF — qual SSI usar nesta chave forte)</span></label>
+      <div id="f_pref" style="display:flex;gap:16px;margin-top:4px;flex-wrap:wrap"></div>
+      <div id="pref_hint" class="mut" style="margin-top:4px;font-size:12px"></div>
+      <div class="row" style="margin-top:10px">
+        <div><label>Tipo * <span class="mut">(Nostro = nossa instituição; Vostro = contraparte)</span></label>
+          <select id="f_tipo" onchange="tipoMudou()">
+            <option value="VOSTRO">VOSTRO — SSI de contraparte</option>
+            <option value="NOSTRO">NOSTRO — SSI da nossa instituição</option>
+          </select></div>
+        <div><label>Início de vigência</label><input id="f_vig" type="date"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div><label>ID EQ3 <span class="mut">(identificador corporativo da contraparte, opcional)</span></label><input id="f_eq3" placeholder="ex. EQ3-00012345"></div>
+      </div>
+      <div id="nostro_hint" class="mut" style="margin-top:4px;font-size:12px;display:none">
+        SSI NOSTRO: ao aprovar, entra na fila <b>SSI Nostro (MT670)</b> para notificar o mercado via MT670. Não usa ID EQ3.
+      </div>
+    </div>
+
+    <div class="bloco">
+      <div class="blocotit"><span class="n">2</span> Cadeia de liquidação</div>
+      <div class="sub">
+        <b>Banqueiro</b> <span class="mut">(Account With Institution — :95a ACCW)</span>
+        <div id="persona_banq"></div>
+      </div>
+      <label style="margin-top:12px">Intermediário(s) — da contraparte até o banqueiro (máx. 2)</label>
+      <div id="interm_lista"></div>
+      <button type="button" id="btn_add_interm" class="sm" style="margin-top:6px" onclick="addIntermediario()">+ Adicionar intermediário 1</button>
+      <div class="sub">
+        <b>Beneficiário</b> <span class="mut">(:95a BENM — opcional; vazio = a própria contraparte)</span>
+        <div id="persona_benef"></div>
+      </div>
+    </div>
+
+    <div class="bloco">
+      <div class="blocotit"><span class="n">3</span> Observações</div>
+      <label>Instruções / narrativa</label>
+      <textarea id="f_instr" rows="2"></textarea>
+    </div>
+
+    <div class="acoes">
+      <button class="act" id="btn_enviar" style="margin:0" onclick="enviarSolicitacao()">Solicitar cadastro</button>
+      <button class="sm" type="button" onclick="resetForm()">Limpar / nova</button>
+    </div>
+  </section>
+
+  <section data-pane="importar" hidden>
+    <div class="card">
+      <h2>Importar MT671 <span class="mut">(cole a mensagem; grava a SSI automaticamente — aplica direto)</span></h2>
+      <label>Mensagem MT671 (texto SWIFT)</label>
+      <textarea id="mt_texto" rows="10" placeholder=":20C::SEME//REF123&#10;:11A::DEAL//USD&#10;:22F::MARK//FOEX&#10;:22F::PREF//PREF&#10;:95P::SSIR//CHASUS33&#10;:95P::ACCW//DEUTDEFFXXX&#10;:97A::CASH//12345"></textarea>
+      <div class="acoes" style="margin-top:10px">
+        <button class="sm" onclick="previewMT671()">Pré-visualizar</button>
+        <button class="act" style="margin:0" onclick="gravarMT671()">Gravar SSI</button>
+      </div>
+      <div id="mt_preview" style="margin-top:14px"></div>
+      <p class="mut" style="margin-top:10px;font-size:12px">Parser 1ª versão — confira a pré-visualização antes de gravar. A mensagem original fica guardada e visível em "Detalhes".</p>
+    </div>
+  </section>
+
+  <section data-pane="eq3" hidden>
+    <div class="card">
+      <h2>Pendências de ID EQ3 <span class="mut">(SSIs sem identificador corporativo — atribua o EQ3; passa por 4 olhos)</span></h2>
+      <div id="tabela_eq3"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="mt670" hidden>
+    <div class="card">
+      <h2>SSI Nostro — notificação ao mercado (MT670) <span class="mut">(SSIs nossas novas/alteradas; gere a MT670 para a SWIFT distribuir via MT671)</span></h2>
+      <div id="tabela_mt670"><p class="mut">Carregando…</p></div>
+      <div id="mt670_saida" style="margin-top:14px"></div>
+    </div>
+  </section>
+
+  <section data-pane="solic" hidden>
+    <div class="card">
+      <h2>Solicitações pendentes</h2>
+      <div id="tabela_solic"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="audit" hidden>
+    <div class="card">
+      <h2>Trilha de auditoria</h2>
+      <div id="tabela_audit"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+</main>
+
+<div id="modal" class="modalov" hidden onclick="if(event.target===this)fecharModal()"><div class="modalbox"><div id="modal_body"></div></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const usuario = () => $('#usuario').value.trim();
+$('#usuario').value = localStorage.getItem('ssi_user') || '';
+$('#usuario').addEventListener('change', () => localStorage.setItem('ssi_user', usuario()));
+let editId = null;
+
+function flash(txt, ok) {
+  const m = $('#msg'); m.textContent = txt; m.className = 'msg ' + (ok ? 'ok' : 'err');
+  setTimeout(() => { m.className = 'msg'; }, 5000);
+}
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+async function api(method, url, body) {
+  const opt = { method, headers: { 'X-Usuario': usuario() } };
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  const data = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  return data;
+}
+async function apiText(method, url, texto) {
+  const r = await fetch(url, { method, headers: { 'X-Usuario': usuario(), 'Content-Type': 'text/plain' }, body: texto });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  return data;
+}
+
+async function carregarProdutos() {
+  try {
+    const ps = await api('GET', '/api/v1/produtos');
+    $('#q_produto').insertAdjacentHTML('beforeend', ps.map(p => `<option value="${p.codigo}">${p.codigo} — ${p.rotulo}</option>`).join(''));
+    renderProdutos(ps);
+  } catch (e) { /* mantém vazio se a API não responder */ }
+}
+function renderProdutos(ps) {
+  const byCode = {};
+  ps.forEach(p => { byCode[p.codigo] = p; });
+  const familias = ps.filter(p => p.membros && p.membros.length);
+  const avulsos = ps.filter(p => p.codigo !== 'ANYY' && !(p.membros && p.membros.length) && !p.familia);
+  const chk = p => `<label class="prodopt"><input type="checkbox" value="${p.codigo}" data-membros="${(p.membros || []).join(',')}" onchange="aplicarRegrasProdutos()"><span><b>${p.codigo}</b> <span class=mut>${p.rotulo}</span></span></label>`;
+  let html = '';
+  if (byCode['ANYY']) {
+    html += `<label class="prodall prodopt"><input type="checkbox" value="ANYY" data-membros="" onchange="aplicarRegrasProdutos()"><span><b>ANYY</b> — qualquer área de mercado (todos os produtos)</span></label>`;
+  }
+  html += `<div class="prodgrid">`;
+  familias.forEach(f => {
+    html += `<div class="prodfam"><div class="prodfamhead">${chk(f)}<span class="famtag">família</span></div><div class="prodkids">${f.membros.map(c => byCode[c] ? chk(byCode[c]) : '').join('')}</div></div>`;
+  });
+  if (avulsos.length) {
+    html += `<div class="prodfam"><div class="prodfamhead"><b>Outros</b></div><div class="prodkids">${avulsos.map(chk).join('')}</div></div>`;
+  }
+  html += `</div><div id="prodresumo" class="prodresumo"></div>`;
+  $('#f_produtos').innerHTML = html;
+  aplicarRegrasProdutos();
+}
+function produtosSelecionados() {
+  return [...document.querySelectorAll('#f_produtos input:checked')].map(c => c.value);
+}
+function marcarProdutos(list) {
+  document.querySelectorAll('#f_produtos input[type=checkbox]').forEach(c => { c.checked = false; c.disabled = false; });
+  (list || []).forEach(code => { const c = document.querySelector('#f_produtos input[value="' + code + '"]'); if (c) c.checked = true; });
+  aplicarRegrasProdutos();
+}
+// Regras do :22F: ANYY cobre tudo; família cobre seus membros (desabilita conflitantes).
+function aplicarRegrasProdutos() {
+  const checks = [...document.querySelectorAll('#f_produtos input[type=checkbox]')];
+  const sel = new Set(checks.filter(c => c.checked).map(c => c.value));
+  const anyy = sel.has('ANYY');
+  const cobertos = new Set();
+  checks.forEach(c => { if (c.checked && c.dataset.membros) c.dataset.membros.split(',').filter(Boolean).forEach(m => cobertos.add(m)); });
+  checks.forEach(c => {
+    let dis = false;
+    if (anyy && c.value !== 'ANYY') dis = true;
+    if (!anyy && sel.size > 0 && c.value === 'ANYY') dis = true;
+    if (cobertos.has(c.value)) dis = true;
+    c.disabled = dis;
+    if (dis) c.checked = false;
+    const lbl = c.closest('.prodopt');
+    if (lbl) lbl.classList.toggle('disabled', dis);
+  });
+  const final = [...document.querySelectorAll('#f_produtos input:checked')].map(c => c.value);
+  const resumo = document.getElementById('prodresumo');
+  if (resumo) resumo.innerHTML = final.length
+    ? 'Aplica-se a: ' + final.map(c => `<span class=pill>${c}</span>`).join(' ')
+    : '<span class=mut>Nada marcado → ANYY (todos os mercados)</span>';
+  atualizarChave();
+}
+carregarProdutos();
+
+// Preferência (:22F::PREF) + crítica de chave forte (slots ocupados).
+let prefsDominio = [{ codigo: 'PREF', rotulo: 'Preferencial' }, { codigo: 'ALT1', rotulo: '1ª alternativa' }, { codigo: 'ALT2', rotulo: '2ª alternativa' }];
+async function carregarPreferencias() {
+  try { prefsDominio = await api('GET', '/api/v1/preferencias'); } catch (e) { }
+  renderPref([]);
+}
+function renderPref(ocupadas) {
+  const prev = (document.querySelector('#f_pref input[name=pref]:checked') || {}).value;
+  $('#f_pref').innerHTML = prefsDominio.map(p => {
+    const ocup = ocupadas.includes(p.codigo);
+    const checked = (p.codigo === prev && !ocup) ? ' checked' : '';
+    return `<label class="prodopt${ocup ? ' disabled' : ''}"><input type="radio" name="pref" value="${p.codigo}"${ocup ? ' disabled' : ''}${checked} style="width:auto"><span><b>${p.codigo}</b> <span class=mut>${p.rotulo}${ocup ? ' — já cadastrado' : ''}</span></span></label>`;
+  }).join('');
+  if (!document.querySelector('#f_pref input[name=pref]:checked')) {
+    const free = document.querySelector('#f_pref input[name=pref]:not(:disabled)');
+    if (free) free.checked = true;
+  }
+}
+async function atualizarChave() {
+  const hint = document.getElementById('pref_hint');
+  if (editId) { renderPref([]); if (hint) hint.innerHTML = '<span class=mut>Editando SSI #' + editId + ' — preferência mantida.</span>'; return; }
+  const bic = $('#f_bic').value.trim(), moeda = $('#f_moeda').value.trim();
+  if (!bic || !moeda) { renderPref([]); if (hint) hint.textContent = ''; return; }
+  try {
+    const params = new URLSearchParams({ bic, moeda });
+    const prods = produtosSelecionados();
+    if (prods.length) params.set('produtos', prods.join(','));
+    const info = await api('GET', '/api/v1/ssi/chave?' + params.toString());
+    renderPref(info.ocupadas || []);
+    if (hint) hint.innerHTML = (info.ocupadas && info.ocupadas.length)
+      ? 'Esta chave forte já tem SSI: ' + info.ocupadas.map(c => `<span class=pill>${c}</span>`).join(' ') + ' — escolha um slot livre ou edite a existente.'
+      : '<span class=mut>Chave forte ainda sem SSI — você cadastra a primeira (PREF).</span>';
+  } catch (e) { renderPref([]); if (hint) hint.textContent = ''; }
+}
+carregarPreferencias();
+
+async function carregarMoedas() {
+  try {
+    const ms = await api('GET', '/api/v1/moedas');
+    const opt = m => `<option value="${m.codigo}">${m.codigo} — ${m.nome}</option>`;
+    $('#q_moeda').insertAdjacentHTML('beforeend', ms.map(opt).join(''));
+    $('#f_moeda').insertAdjacentHTML('beforeend', ms.map(opt).join(''));
+  } catch (e) { /* mantém selects com placeholder se a API não responder */ }
+}
+carregarMoedas();
+
+// Personas (campo :95a): banqueiro + até 2 intermediários + beneficiário, cada um 95P/95Q/95R.
+function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
+function contatoVazio() { return { area: '', pessoa: '', email: '', telefone: '' }; }
+function novaPersona() { return { tipo: '95P', bic: '', nome: ['', '', '', ''], esquema: '', codigo: '', conta: '', contato: contatoVazio() }; }
+function personaFromSSI(p) {
+  p = p || {}; const n = p.nome || [], c = p.contato || {};
+  return { tipo: p.tipo || '95P', bic: p.bic || '', nome: [n[0] || '', n[1] || '', n[2] || '', n[3] || ''], esquema: p.esquema || '', codigo: p.codigo || '', conta: p.conta || '',
+    contato: { area: c.area || '', pessoa: c.pessoa || '', email: c.email || '', telefone: c.telefone || '' } };
+}
+let banqueiro = novaPersona();
+let beneficiario = novaPersona();
+let intermediarios = [];
+
+function personaRef(id) {
+  if (id === 'banq') return banqueiro;
+  if (id === 'benef') return beneficiario;
+  const m = id.match(/^int(\d+)$/);
+  return m ? intermediarios[+m[1]] : null;
+}
+function setPersona(id, campo, v) { const p = personaRef(id); if (!p) return; p[campo] = v; if (campo === 'tipo') renderPersona(id); }
+function setPersonaNome(id, i, v) { const p = personaRef(id); if (p) p.nome[i] = v; }
+function setPersonaContato(id, campo, v) { const p = personaRef(id); if (!p) return; if (!p.contato) p.contato = contatoVazio(); p.contato[campo] = v; }
+function personaPayload(p) {
+  const o = { tipo: p.tipo, conta: (p.conta || '').trim() };
+  if (p.tipo === '95P') o.bic = (p.bic || '').trim();
+  else if (p.tipo === '95Q') o.nome = (p.nome || []).map(s => (s || '').trim()).filter(Boolean);
+  else if (p.tipo === '95R') { o.esquema = (p.esquema || '').trim(); o.codigo = (p.codigo || '').trim(); }
+  const ct = p.contato || {};
+  const contato = { area: (ct.area || '').trim(), pessoa: (ct.pessoa || '').trim(), email: (ct.email || '').trim(), telefone: (ct.telefone || '').trim() };
+  if (contato.area || contato.pessoa || contato.email || contato.telefone) o.contato = contato;
+  return o;
+}
+function personaHTML(id, p) {
+  const sel = `<label>Identificação (:95a)</label>
+    <select onchange="setPersona('${id}','tipo',this.value)">
+      <option value="95P"${p.tipo === '95P' ? ' selected' : ''}>95P — BIC</option>
+      <option value="95Q"${p.tipo === '95Q' ? ' selected' : ''}>95Q — Nome e endereço</option>
+      <option value="95R"${p.tipo === '95R' ? ' selected' : ''}>95R — Clearing / ABA</option>
+    </select>`;
+  let campos = '';
+  if (p.tipo === '95P') {
+    campos = `<label>BIC <span class=mut>(8 ou 11)</span></label>
+      <input maxlength="11" value="${escAttr(p.bic)}" oninput="setPersona('${id}','bic',this.value)">`;
+  } else if (p.tipo === '95Q') {
+    campos = `<label>Nome e endereço <span class=mut>(até 4 linhas de 35)</span></label>` +
+      [0, 1, 2, 3].map(i => `<input maxlength="35" placeholder="linha ${i + 1}" value="${escAttr(p.nome[i] || '')}" oninput="setPersonaNome('${id}',${i},this.value)" style="margin-bottom:4px">`).join('');
+  } else {
+    campos = `<div class="row">
+      <div><label>Clearing / scheme <span class=mut>(≤8)</span></label><input maxlength="8" placeholder="ex. USABA" value="${escAttr(p.esquema)}" oninput="setPersona('${id}','esquema',this.value)"></div>
+      <div><label>Código <span class=mut>(≤34, ex. ABA)</span></label><input maxlength="34" value="${escAttr(p.codigo)}" oninput="setPersona('${id}','codigo',this.value)"></div>
+    </div>`;
+  }
+  const conta = `<label>Conta <span class=mut>(:97A, ≤35, opcional)</span></label>
+    <input maxlength="35" value="${escAttr(p.conta)}" oninput="setPersona('${id}','conta',this.value)">`;
+  const c = p.contato || {};
+  const contato = `<label style="margin-top:10px">Contato para dúvidas <span class=mut>(:95a CONT, opcional)</span></label>
+    <div class="row">
+      <div><input placeholder="Área / mesa" maxlength="70" value="${escAttr(c.area || '')}" oninput="setPersonaContato('${id}','area',this.value)"></div>
+      <div><input placeholder="Pessoa" maxlength="70" value="${escAttr(c.pessoa || '')}" oninput="setPersonaContato('${id}','pessoa',this.value)"></div>
+    </div>
+    <div class="row" style="margin-top:4px">
+      <div><input placeholder="E-mail" maxlength="100" value="${escAttr(c.email || '')}" oninput="setPersonaContato('${id}','email',this.value)"></div>
+      <div><input placeholder="Telefone" maxlength="70" value="${escAttr(c.telefone || '')}" oninput="setPersonaContato('${id}','telefone',this.value)"></div>
+    </div>`;
+  return sel + campos + conta + contato;
+}
+function renderPersona(id) {
+  const el = document.getElementById('persona_' + id);
+  if (el) el.innerHTML = personaHTML(id, personaRef(id));
+}
+function addIntermediario() { if (intermediarios.length >= 2) return; intermediarios.push(novaPersona()); renderIntermediarios(); }
+function removeIntermediario(i) { intermediarios.splice(i, 1); renderIntermediarios(); }
+function renderIntermediarios() {
+  $('#interm_lista').innerHTML = intermediarios.map((p, i) => `
+    <div class="sub">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b>Intermediário ${i + 1}</b>
+        <button type="button" class="sm no" onclick="removeIntermediario(${i})">remover</button>
+      </div>
+      <div id="persona_int${i}"></div>
+    </div>`).join('');
+  intermediarios.forEach((_, i) => renderPersona('int' + i));
+  const btn = $('#btn_add_interm');
+  btn.disabled = intermediarios.length >= 2;
+  btn.textContent = intermediarios.length >= 2 ? 'Máximo de 2 intermediários' : '+ Adicionar intermediário ' + (intermediarios.length + 1);
+}
+renderPersona('banq');
+renderPersona('benef');
+renderIntermediarios();
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  document.querySelectorAll('section[data-pane]').forEach(s => s.hidden = s.dataset.pane !== b.dataset.tab);
+  if (b.dataset.tab === 'eq3') carregarPendenciasEQ3();
+  if (b.dataset.tab === 'mt670') carregarPendenciasMT670();
+  if (b.dataset.tab === 'solic') carregarSolic();
+  if (b.dataset.tab === 'audit') carregarAudit();
+});
+
+function personaLabel(p) {
+  if (!p) return '';
+  if (p.tipo === '95Q') return (p.nome && p.nome[0]) ? p.nome[0] : '';
+  if (p.tipo === '95R') return [p.esquema, p.codigo].filter(Boolean).join(' ');
+  return p.bic || '';
+}
+function descPersona(p) {
+  if (!p || !p.tipo) return '<span class=mut>—</span>';
+  let d = '';
+  if (p.tipo === '95P') d = 'BIC ' + (p.bic || '');
+  else if (p.tipo === '95Q') d = (p.nome || []).filter(Boolean).join(' / ');
+  else if (p.tipo === '95R') d = 'clearing ' + (p.esquema || '') + ' · código ' + (p.codigo || '');
+  if (p.conta) d += ' · conta ' + p.conta;
+  let html = `<span class=pill>${p.tipo}</span> ${d || '<span class=mut>—</span>'}`;
+  const c = p.contato || {};
+  const ct = [c.area, c.pessoa, c.email, c.telefone].filter(Boolean).map(escAttr).join(' · ');
+  if (ct) html += `<div class="mut" style="margin-top:2px">✉ ${ct}</div>`;
+  return html;
+}
+function tipoBadge(s) {
+  const nostro = (s.tipo || 'VOSTRO') === 'NOSTRO';
+  let h = `<span class="pill">${nostro ? 'NOSTRO' : 'VOSTRO'}</span>`;
+  if (nostro && s.mt670_pendente) h += ' <span class="pill" style="background:#7a3;color:#fff" title="Pendente de MT670">MT670?</span>';
+  return h;
+}
+function cadeia(s) {
+  const elos = [];
+  (s.intermediarios || []).forEach(i => { const l = personaLabel(i); if (l) elos.push(l); });
+  const b = personaLabel(s.banqueiro);
+  if (b) elos.push('🏦 ' + b + (s.banqueiro && s.banqueiro.conta ? ' /' + s.banqueiro.conta : ''));
+  const ben = personaLabel(s.beneficiario);
+  if (ben) elos.push('🎯 ' + ben + (s.beneficiario && s.beneficiario.conta ? ' /' + s.beneficiario.conta : ''));
+  return elos.join(' → ') || '<span class=mut>—</span>';
+}
+
+async function buscar() {
+  const p = new URLSearchParams();
+  ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  try {
+    const lista = await api('GET', '/api/v1/ssi?' + p.toString());
+    if (!lista || !lista.length) { $('#tabela_consulta').innerHTML = '<p class=mut>Nenhuma SSI encontrada.</p>'; return; }
+    $('#tabela_consulta').innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} SSI(s).</p>
+      <table><thead><tr>
+      <th>BIC</th><th>Tipo</th><th>ID EQ3</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Cadeia de liquidação</th><th>Vigência</th><th>Origem</th><th></th></tr></thead>
+      <tbody>${lista.map(s => `<tr>
+        <td><b>${s.bic}</b></td><td>${tipoBadge(s)}</td><td>${s.eq3 || '<span class=mut>—</span>'}</td><td>${s.moeda}</td><td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td><td><span class="pill">${s.preferencia || 'PREF'}</span></td>
+        <td>${cadeia(s)}</td><td>${s.vigente_de || '<span class=mut>—</span>'}</td>
+        <td><span class="badge b-${s.origem}">${s.origem}</span></td>
+        <td><div class="acoes">
+          <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
+          <button class="sm" onclick="carregarParaEdicao(${s.id})">editar</button>
+          <button class="sm no" onclick="excluir(${s.id})">excluir</button>
+        </div></td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+
+async function abrirDetalhes(id) {
+  try {
+    const s = await api('GET', '/api/v1/ssi/' + id);
+    let msg = null;
+    try { msg = await api('GET', '/api/v1/ssi/' + id + '/mensagem'); } catch (e) { }
+    const interms = (s.intermediarios || []).map((p, i) => `<div class=k>Intermediário ${i + 1}</div><div>${descPersona(p)}</div>`).join('');
+    $('#modal_body').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h2 style="margin:0">SSI #${s.id} — ${s.bic} / ${s.moeda}</h2>
+        <button class="sm" onclick="fecharModal()">fechar</button>
+      </div>
+      <div class="kv">
+        <div class=k>Tipo</div><div><span class=pill>${(s.tipo || 'VOSTRO')}</span>${(s.tipo === 'NOSTRO') ? (s.mt670_pendente ? ' <span class="pill" style="background:#7a3;color:#fff">MT670 pendente</span>' : (s.mt670_em ? ' <span class="mut">· MT670 em ' + new Date(s.mt670_em).toLocaleString('pt-BR') + '</span>' : '')) : ''}</div>
+        <div class=k>ID EQ3</div><div>${s.tipo === 'NOSTRO' ? '<span class=mut>— n/a (NOSTRO)</span>' : (s.eq3 ? '<b>' + escHtml(s.eq3) + '</b>' : '<span class=mut>— não identificado</span>')}</div>
+        <div class=k>Produtos (:22F)</div><div>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ') || '—'}</div>
+        <div class=k>Preferência</div><div><span class=pill>${s.preferencia || 'PREF'}</span></div>
+        <div class=k>Status</div><div>${s.status || '—'}</div>
+        <div class=k>Vigência</div><div>${s.vigente_de || '—'}${s.vigente_ate ? ' até ' + s.vigente_ate : ''}</div>
+        ${interms}
+        <div class=k>Banqueiro</div><div>${descPersona(s.banqueiro)}</div>
+        <div class=k>Beneficiário</div><div>${descPersona(s.beneficiario)}</div>
+        <div class=k>Instruções</div><div>${s.instrucoes || '—'}</div>
+        <div class=k>Origem</div><div><span class="badge b-${s.origem}">${s.origem}</span>${s.ref_mensagem ? ' · ref ' + s.ref_mensagem : ''}</div>
+        <div class=k>Criado</div><div>${new Date(s.criado_em).toLocaleString('pt-BR')} por ${s.criado_por || '—'}</div>
+        <div class=k>Atualizado</div><div>${new Date(s.atualizado_em).toLocaleString('pt-BR')} por ${s.atualizado_por || '—'}</div>
+      </div>
+      ${msg && msg.conteudo
+        ? `<h2 style="margin:16px 0 6px">Mensagem original <span class="mut">(${msg.origem})</span></h2><pre class="msg671">${escHtml(msg.conteudo)}</pre>`
+        : '<p class="mut" style="margin-top:14px">Sem mensagem original (cadastro manual).</p>'}
+      <div class="acoes" style="margin-top:14px">
+        <button class="sm" onclick="fecharModal();carregarParaEdicao(${s.id})">Editar</button>
+        <button class="sm no" onclick="fecharModal();excluir(${s.id})">Excluir</button>
+      </div>`;
+    $('#modal').hidden = false;
+  } catch (e) { flash(e.message, false); }
+}
+function fecharModal() { $('#modal').hidden = true; }
+
+async function excluir(id) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  if (!confirm('Solicitar exclusão da SSI #' + id + '? (precisa de aprovação de outro usuário)')) return;
+  try { await api('DELETE', '/api/v1/ssi/' + id); flash('Exclusão solicitada — pendente de aprovação.', true); }
+  catch (e) { flash(e.message, false); }
+}
+
+// ---- Pendências de ID EQ3 (atribuição passa por 4 olhos) ----
+async function carregarPendenciasEQ3() {
+  try {
+    const lista = await api('GET', '/api/v1/ssi?sem_eq3=1');
+    const box = $('#tabela_eq3');
+    if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhuma SSI pendente de ID EQ3. 🎉</p>'; return; }
+    box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} SSI(s) sem ID EQ3. Atribuir gera uma solicitação de alteração (4 olhos).</p>
+      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Origem</th><th>ID EQ3</th><th></th></tr></thead>
+      <tbody>${lista.map(s => `<tr>
+        <td>${s.id}</td><td><b>${s.bic}</b></td><td>${s.moeda}</td>
+        <td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td>
+        <td><span class=pill>${s.preferencia || 'PREF'}</span></td>
+        <td><span class="badge b-${s.origem}">${s.origem}</span></td>
+        <td><input id="eq3_${s.id}" placeholder="ex. EQ3-0001" style="width:150px"></td>
+        <td><button class="sm" onclick="atribuirEQ3(${s.id})">Solicitar EQ3</button></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function atribuirEQ3(id) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  const v = ($('#eq3_' + id).value || '').trim();
+  if (!v) return flash('Informe o ID EQ3.', false);
+  try {
+    const s = await api('GET', '/api/v1/ssi/' + id);
+    s.eq3 = v;
+    await api('PUT', '/api/v1/ssi/' + id, s);
+    flash('ID EQ3 solicitado para a SSI #' + id + ' — pendente de aprovação (4 olhos).', true);
+    carregarPendenciasEQ3();
+  } catch (e) { flash(e.message, false); }
+}
+
+// ---- SSI Nostro: notificação ao mercado via MT670 (usuário único + auditoria) ----
+async function carregarPendenciasMT670() {
+  try {
+    const lista = await api('GET', '/api/v1/mt670/pendentes');
+    const box = $('#tabela_mt670');
+    $('#mt670_saida').innerHTML = '';
+    if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhuma SSI NOSTRO aguardando MT670. 🎉</p>'; return; }
+    box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} SSI(s) NOSTRO nova(s)/alterada(s). Gerar a MT670 notifica o mercado (a SWIFT a converte em MT671) e arquiva a mensagem na SSI.</p>
+      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Atualizada</th><th></th></tr></thead>
+      <tbody>${lista.map(s => `<tr>
+        <td>${s.id}</td><td><b>${s.bic}</b></td><td>${s.moeda}</td>
+        <td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td>
+        <td><span class=pill>${s.preferencia || 'PREF'}</span></td>
+        <td>${s.atualizado_em ? new Date(s.atualizado_em).toLocaleString('pt-BR') : '—'}</td>
+        <td><div class="acoes">
+          <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
+          <button class="act" style="margin:0" onclick="gerarMT670(${s.id})">Enviar MT670</button>
+        </div></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function gerarMT670(id) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  if (!confirm('Gerar e enviar a MT670 da SSI NOSTRO #' + id + ' ao mercado?')) return;
+  try {
+    const msg = await api('POST', '/api/v1/mt670/gerar/' + id);
+    flash('MT670 gerada para a SSI #' + id + ' (ref ' + (msg.ref_mensagem || '') + ').', true);
+    $('#mt670_saida').innerHTML = `<h2 style="margin:4px 0 6px">MT670 gerada — SSI #${id} <span class="mut">(ref ${escHtml(msg.ref_mensagem || '')})</span></h2>
+      <pre class="msg671">${escHtml(msg.conteudo || '')}</pre>
+      <p class="mut" style="font-size:12px">Mensagem arquivada no cadastro da SSI (visível em "Detalhes"). Sistema não integrado à SWIFT: a MT670 é apenas gerada e guardada.</p>`;
+    carregarPendenciasMT670();
+  } catch (e) { flash(e.message, false); }
+}
+
+// ---- Tipo Nostro/Vostro: EQ3 é só para contraparte (VOSTRO) ----
+function tipoMudou() {
+  const nostro = $('#f_tipo').value === 'NOSTRO';
+  const eq3 = $('#f_eq3');
+  eq3.disabled = nostro;
+  if (nostro) eq3.value = '';
+  $('#nostro_hint').style.display = nostro ? 'block' : 'none';
+}
+
+// ---- Edição (passa pelo maker-checker) ----
+function modoEdicao() {
+  $('#form_tit').innerHTML = 'Editar SSI #' + editId + ' <span class="mut">(alteração passa por aprovação 4 olhos)</span>';
+  $('#btn_enviar').textContent = 'Salvar alteração';
+}
+function resetForm() {
+  editId = null;
+  $('#f_bic').value = ''; $('#f_eq3').value = ''; $('#f_moeda').value = ''; $('#f_vig').value = ''; $('#f_instr').value = '';
+  $('#f_tipo').value = 'VOSTRO'; tipoMudou();
+  banqueiro = novaPersona(); beneficiario = novaPersona(); intermediarios = [];
+  renderPersona('banq'); renderPersona('benef'); renderIntermediarios();
+  marcarProdutos([]);
+  renderPref([]);
+  $('#form_tit').innerHTML = 'Solicitar cadastro de SSI <span class="mut">(entra como pendente → aprovação 4 olhos)</span>';
+  $('#btn_enviar').textContent = 'Solicitar cadastro';
+}
+async function carregarParaEdicao(id) {
+  try {
+    const s = await api('GET', '/api/v1/ssi/' + id);
+    editId = id;
+    document.querySelector('nav button[data-tab=nova]').click();
+    $('#f_bic').value = s.bic || '';
+    $('#f_tipo').value = s.tipo || 'VOSTRO'; tipoMudou();
+    $('#f_eq3').value = s.eq3 || '';
+    $('#f_moeda').value = s.moeda || '';
+    $('#f_vig').value = s.vigente_de || '';
+    $('#f_instr').value = s.instrucoes || '';
+    marcarProdutos(s.produtos || []);
+    banqueiro = personaFromSSI(s.banqueiro);
+    beneficiario = personaFromSSI(s.beneficiario);
+    intermediarios = (s.intermediarios || []).map(personaFromSSI);
+    renderPersona('banq'); renderPersona('benef'); renderIntermediarios();
+    renderPref([]);
+    const pr = document.querySelector('#f_pref input[value="' + (s.preferencia || 'PREF') + '"]');
+    if (pr) pr.checked = true;
+    modoEdicao();
+    window.scrollTo(0, 0);
+    flash('Editando SSI #' + id + ' — ajuste e salve (passa por 4 olhos).', true);
+  } catch (e) { flash(e.message, false); }
+}
+
+async function enviarSolicitacao() {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  const ssi = {
+    bic: $('#f_bic').value, tipo: $('#f_tipo').value, eq3: $('#f_eq3').value, moeda: $('#f_moeda').value, produtos: produtosSelecionados(),
+    preferencia: (document.querySelector('#f_pref input[name=pref]:checked') || {}).value || 'PREF',
+    vigente_de: $('#f_vig').value, instrucoes: $('#f_instr').value,
+    banqueiro: personaPayload(banqueiro),
+    beneficiario: personaPayload(beneficiario),
+    intermediarios: intermediarios.map((p, i) => Object.assign({ ordem: i + 1 }, personaPayload(p))),
+  };
+  try {
+    if (editId) {
+      await api('PUT', '/api/v1/ssi/' + editId, ssi);
+      flash('Alteração solicitada — pendente de aprovação (4 olhos).', true);
+    } else {
+      const r = await api('POST', '/api/v1/ssi', ssi);
+      flash('Cadastro solicitado (#' + r.solicitacao_id + ') — pendente de aprovação.', true);
+    }
+    resetForm();
+  } catch (e) { flash(e.message, false); }
+}
+
+// ---- Importar MT671 (cola a mensagem; grava direto) ----
+function renderPreviewMT671(res) {
+  const ssis = (res && res.ssis) || [];
+  if (!ssis.length) return '<p class="mut">Nada reconhecido na mensagem.</p>';
+  return ssis.map(s => `<div class="sub">
+    <div class="kv">
+      <div class=k>Contraparte (BIC)</div><div>${s.bic || '<span class=mut>— não reconhecido</span>'}</div>
+      <div class=k>Moeda</div><div>${s.moeda || '—'}</div>
+      <div class=k>Produtos (:22F)</div><div>${(s.produtos || []).join(', ') || '—'}</div>
+      <div class=k>Preferência</div><div>${s.preferencia || 'PREF'}</div>
+      <div class=k>Vigência</div><div>${s.vigente_de || '—'}</div>
+      ${(s.intermediarios || []).map((p, i) => `<div class=k>Intermediário ${i + 1}</div><div>${descPersona(p)}</div>`).join('')}
+      <div class=k>Banqueiro</div><div>${descPersona(s.banqueiro)}</div>
+      <div class=k>Beneficiário</div><div>${descPersona(s.beneficiario)}</div>
+    </div></div>`).join('');
+}
+async function previewMT671() {
+  const texto = $('#mt_texto').value;
+  if (!texto.trim()) return flash('Cole uma mensagem MT671.', false);
+  try { $('#mt_preview').innerHTML = renderPreviewMT671(await apiText('POST', '/api/v1/mt671/preview', texto)); }
+  catch (e) { $('#mt_preview').innerHTML = '<div class="msg err" style="display:block">' + e.message + '</div>'; }
+}
+async function gravarMT671() {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  const texto = $('#mt_texto').value;
+  if (!texto.trim()) return flash('Cole uma mensagem MT671.', false);
+  try {
+    const res = await apiText('POST', '/api/v1/ssi/importar-mt671', texto);
+    flash((res ? res.length : 0) + ' SSI gravada(s) a partir da MT671.', true);
+    $('#mt_preview').innerHTML = renderPreviewMT671({ ssis: res });
+  } catch (e) { flash(e.message, false); }
+}
+
+async function carregarSolic() {
+  try {
+    const lista = await api('GET', '/api/v1/solicitacoes?status=pendente');
+    if (!lista || !lista.length) { $('#tabela_solic').innerHTML = '<p class=mut>Sem solicitações pendentes.</p>'; return; }
+    $('#tabela_solic').innerHTML = `<table><thead><tr>
+      <th>#</th><th>Operação</th><th>Chave</th><th>Solicitante</th><th>Ação</th></tr></thead>
+      <tbody>${lista.map(s => { const p = s.payload || {}; return `<tr>
+        <td>${s.id}</td><td><span class=pill>${s.operacao}</span></td>
+        <td>${p.bic || ''} / ${p.moeda || ''} / ${(p.produtos || []).join('+')} <span class=pill>${p.preferencia || 'PREF'}</span></td>
+        <td>${s.maker}</td>
+        <td><button class="sm ok" onclick="decidir(${s.id},'aprovar')">aprovar</button>
+            <button class="sm no" onclick="decidir(${s.id},'rejeitar')">rejeitar</button></td></tr>`; }).join('')}</tbody></table>
+      <p class="mut">Regra 4 olhos: você não pode aprovar a própria solicitação.</p>`;
+  } catch (e) { flash(e.message, false); }
+}
+
+async function decidir(id, acao) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  let body;
+  if (acao === 'rejeitar') { const m = prompt('Motivo da rejeição:'); if (m === null) return; body = { motivo: m }; }
+  try { await api('POST', '/api/v1/solicitacoes/' + id + '/' + acao, body || {}); flash('Solicitação ' + acao + 'da.', true); carregarSolic(); }
+  catch (e) { flash(e.message, false); }
+}
+
+async function carregarAudit() {
+  try {
+    const lista = await api('GET', '/api/v1/auditoria?limite=100');
+    if (!lista || !lista.length) { $('#tabela_audit').innerHTML = '<p class=mut>Sem eventos.</p>'; return; }
+    $('#tabela_audit').innerHTML = `<table><thead><tr><th>Quando</th><th>Ator</th><th>Ação</th><th>Detalhe</th></tr></thead>
+      <tbody>${lista.map(e => `<tr><td class=mut>${new Date(e.em).toLocaleString('pt-BR')}</td>
+        <td>${e.ator}</td><td><code>${e.acao}</code></td><td>${e.detalhe || ''}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+</script>
+</body>
+</html>

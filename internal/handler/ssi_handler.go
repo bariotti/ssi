@@ -1,0 +1,297 @@
+// Package handler expõe a API REST (JSON) e serve a UI.
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"ssi/internal/model"
+	"ssi/internal/mt671"
+	"ssi/internal/repository"
+	"ssi/internal/service"
+)
+
+type Handler struct {
+	svc *service.Service
+	ui  []byte
+}
+
+func New(svc *service.Service, ui []byte) *Handler { return &Handler{svc: svc, ui: ui} }
+
+// Rotas monta o roteador. ServeMux casa o padrão mais longo, então a rota
+// exata importar-mt671 vence a subárvore "/api/v1/ssi/".
+func (h *Handler) Rotas() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/ssi", h.ssiColecao)
+	mux.HandleFunc("/api/v1/ssi/importar-mt671", h.importarMT671)
+	mux.HandleFunc("/api/v1/mt671/preview", h.mt671Preview)
+	mux.HandleFunc("/api/v1/ssi/", h.ssiItem)
+	mux.HandleFunc("/api/v1/solicitacoes", h.solicitacoesColecao)
+	mux.HandleFunc("/api/v1/solicitacoes/", h.solicitacoesItem)
+	mux.HandleFunc("/api/v1/auditoria", h.auditoria)
+	mux.HandleFunc("/api/v1/produtos", h.produtos)
+	mux.HandleFunc("/api/v1/moedas", h.moedas)
+	mux.HandleFunc("/api/v1/preferencias", h.preferencias)
+	mux.HandleFunc("/api/v1/ssi/chave", h.chave)
+	mux.HandleFunc("/api/v1/mt670/pendentes", h.mt670Pendentes)
+	mux.HandleFunc("/api/v1/mt670/gerar/", h.mt670Gerar)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("/", h.raiz)
+	return mux
+}
+
+func (h *Handler) raiz(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(h.ui)
+}
+
+// GET /api/v1/ssi?bic=&moeda=&produto=&todos=  |  POST /api/v1/ssi (solicitar cadastro)
+func (h *Handler) ssiColecao(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		q := r.URL.Query()
+		lista, err := h.svc.Consultar(q.Get("bic"), q.Get("moeda"), q.Get("produto"), q.Get("eq3"), q.Get("sem_eq3") == "1", q.Get("todos") == "1")
+		h.resp(w, lista, err, http.StatusOK)
+	case http.MethodPost:
+		var payload model.SSI
+		if !h.decode(w, r, &payload) {
+			return
+		}
+		id, err := h.svc.SolicitarCriar(payload, ator(r))
+		h.resp(w, map[string]any{"solicitacao_id": id, "status": "pendente"}, err, http.StatusAccepted)
+	default:
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+	}
+}
+
+// GET/PUT/DELETE /api/v1/ssi/{id}  |  GET /api/v1/ssi/{id}/versoes
+func (h *Handler) ssiItem(w http.ResponseWriter, r *http.Request) {
+	resto := strings.TrimPrefix(r.URL.Path, "/api/v1/ssi/")
+	partes := strings.Split(strings.Trim(resto, "/"), "/")
+	id, err := strconv.ParseInt(partes[0], 10, 64)
+	if err != nil {
+		h.erro(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+
+	if len(partes) == 2 && partes[1] == "versoes" {
+		v, err := h.svc.Versoes(id)
+		h.resp(w, v, err, http.StatusOK)
+		return
+	}
+	if len(partes) == 2 && partes[1] == "mensagem" {
+		m, err := h.svc.MensagemDaSSI(id)
+		h.resp(w, m, err, http.StatusOK)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		s, err := h.svc.Obter(id)
+		h.resp(w, s, err, http.StatusOK)
+	case http.MethodPut:
+		var payload model.SSI
+		if !h.decode(w, r, &payload) {
+			return
+		}
+		solic, err := h.svc.SolicitarAlterar(id, payload, ator(r))
+		h.resp(w, map[string]any{"solicitacao_id": solic, "status": "pendente"}, err, http.StatusAccepted)
+	case http.MethodDelete:
+		solic, err := h.svc.SolicitarExcluir(id, ator(r))
+		h.resp(w, map[string]any{"solicitacao_id": solic, "status": "pendente"}, err, http.StatusAccepted)
+	default:
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+	}
+}
+
+// GET /api/v1/solicitacoes?status=
+func (h *Handler) solicitacoesColecao(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	lista, err := h.svc.ListarSolicitacoes(r.URL.Query().Get("status"))
+	h.resp(w, lista, err, http.StatusOK)
+}
+
+// POST /api/v1/solicitacoes/{id}/aprovar | /rejeitar
+func (h *Handler) solicitacoesItem(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	resto := strings.TrimPrefix(r.URL.Path, "/api/v1/solicitacoes/")
+	partes := strings.Split(strings.Trim(resto, "/"), "/")
+	if len(partes) != 2 {
+		h.erro(w, http.StatusBadRequest, "rota inválida")
+		return
+	}
+	id, err := strconv.ParseInt(partes[0], 10, 64)
+	if err != nil {
+		h.erro(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	switch partes[1] {
+	case "aprovar":
+		err = h.svc.Aprovar(id, ator(r))
+	case "rejeitar":
+		var body struct {
+			Motivo string `json:"motivo"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		err = h.svc.Rejeitar(id, ator(r), body.Motivo)
+	default:
+		h.erro(w, http.StatusNotFound, "ação desconhecida")
+		return
+	}
+	h.resp(w, map[string]any{"ok": err == nil}, err, http.StatusOK)
+}
+
+// POST /api/v1/ssi/importar-mt671  (JSON agora; text/plain = item 1 -> 501)
+func (h *Handler) importarMT671(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		var body struct {
+			RefMensagem string      `json:"ref_mensagem"`
+			SSIs        []model.SSI `json:"ssis"`
+		}
+		if !h.decode(w, r, &body) {
+			return
+		}
+		res, err := h.svc.ImportarMT671JSON(body.RefMensagem, body.SSIs, ator(r))
+		h.resp(w, res, err, http.StatusOK)
+		return
+	}
+	// Texto SWIFT cru.
+	texto, _ := io.ReadAll(r.Body)
+	res, err := h.svc.ImportarMT671Texto(string(texto), ator(r))
+	h.resp(w, res, err, http.StatusOK)
+}
+
+// GET /api/v1/produtos — domínio do campo :22F: da MT671 (fonte única p/ front e parser).
+func (h *Handler) produtos(w http.ResponseWriter, _ *http.Request) {
+	h.resp(w, model.ProdutosDominio(), nil, http.StatusOK)
+}
+
+// GET /api/v1/moedas — domínio de moedas ISO 4217 (fonte única p/ o front).
+func (h *Handler) moedas(w http.ResponseWriter, _ *http.Request) {
+	h.resp(w, model.Moedas, nil, http.StatusOK)
+}
+
+// GET /api/v1/preferencias — domínio de preferência (:22F::PREF: PREF/ALT1/ALT2).
+func (h *Handler) preferencias(w http.ResponseWriter, _ *http.Request) {
+	h.resp(w, model.Preferencias, nil, http.StatusOK)
+}
+
+// GET /api/v1/ssi/chave?bic=&moeda=&produtos=FOEX,SECU — slots de preferência ocupados/livres.
+func (h *Handler) chave(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	q := r.URL.Query()
+	var produtos []string
+	if p := strings.TrimSpace(q.Get("produtos")); p != "" {
+		produtos = strings.Split(p, ",")
+	}
+	info, err := h.svc.ChaveInfo(q.Get("bic"), q.Get("moeda"), produtos)
+	h.resp(w, info, err, http.StatusOK)
+}
+
+// POST /api/v1/mt671/preview (text/plain) — traduz a MT671 sem gravar.
+func (h *Handler) mt671Preview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	texto, _ := io.ReadAll(r.Body)
+	res, err := h.svc.PreviewMT671(string(texto))
+	h.resp(w, res, err, http.StatusOK)
+}
+
+// GET /api/v1/mt670/pendentes — SSIs NOSTRO aguardando geração de MT670.
+func (h *Handler) mt670Pendentes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	lista, err := h.svc.MT670Pendentes()
+	h.resp(w, lista, err, http.StatusOK)
+}
+
+// POST /api/v1/mt670/gerar/{id} — gera e arquiva a MT670 de uma SSI NOSTRO.
+func (h *Handler) mt670Gerar(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	resto := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/mt670/gerar/"), "/")
+	id, err := strconv.ParseInt(resto, 10, 64)
+	if err != nil {
+		h.erro(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	msg, err := h.svc.GerarMT670(id, ator(r))
+	h.resp(w, msg, err, http.StatusOK)
+}
+
+func (h *Handler) auditoria(w http.ResponseWriter, r *http.Request) {
+	limite, _ := strconv.Atoi(r.URL.Query().Get("limite"))
+	lista, err := h.svc.Auditoria(limite)
+	h.resp(w, lista, err, http.StatusOK)
+}
+
+// ---- helpers ----
+
+func ator(r *http.Request) string {
+	if u := strings.TrimSpace(r.Header.Get("X-Usuario")); u != "" {
+		return u
+	}
+	return strings.TrimSpace(r.URL.Query().Get("ator"))
+}
+
+func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		h.erro(w, http.StatusBadRequest, "JSON inválido: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// resp escreve v em caso de sucesso ou mapeia o erro para o status adequado.
+func (h *Handler) resp(w http.ResponseWriter, v any, err error, okStatus int) {
+	if err != nil {
+		var ec model.ErrCampo
+		switch {
+		case errors.Is(err, repository.ErrNaoEncontrado):
+			h.erro(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, mt671.ErrNaoImplementado):
+			h.erro(w, http.StatusNotImplemented, err.Error())
+		case errors.As(err, &ec):
+			h.erro(w, http.StatusBadRequest, err.Error())
+		default:
+			h.erro(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(okStatus)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (h *Handler) erro(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"erro": msg})
+}
