@@ -209,6 +209,17 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 	return out, nil
 }
 
+// Backup gera um snapshot consistente do banco em `destino` usando VACUUM INTO
+// (lê sob transação, sem travar escritas por muito tempo). O arquivo destino
+// não pode existir — o SQLite recusa sobrescrever.
+func (r *Repo) Backup(destino string) error {
+	// VACUUM INTO não aceita parâmetro vinculado; o destino é controlado pela
+	// aplicação (não vem do usuário), então interpolamos com aspas escapadas.
+	alvo := strings.ReplaceAll(destino, "'", "''")
+	_, err := r.db.Exec("VACUUM INTO '" + alvo + "'")
+	return err
+}
+
 // Resumo agrega contadores para o painel inicial (dashboard).
 func (r *Repo) Resumo() (map[string]int, error) {
 	hoje := time.Now().UTC().Format("2006-01-02")

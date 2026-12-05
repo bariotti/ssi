@@ -56,9 +56,10 @@ func (h *Handler) Rotas() http.Handler {
 	mux.HandleFunc("/api/v1/mt670/gerar/", h.mt670Gerar)
 	mux.HandleFunc("/api/v1/sancoes", h.sancoesColecao)
 	mux.HandleFunc("/api/v1/sancoes/", h.sancoesItem)
+	mux.HandleFunc("/api/v1/backup", h.backup)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("/", h.raiz)
-	return h.comAuth(mux)
+	return h.comLog(h.comAuth(mux))
 }
 
 func (h *Handler) raiz(w http.ResponseWriter, r *http.Request) {
@@ -367,6 +368,19 @@ func (h *Handler) auditoria(w http.ResponseWriter, r *http.Request) {
 	limite, _ := strconv.Atoi(r.URL.Query().Get("limite"))
 	lista, err := h.svc.Auditoria(limite)
 	h.resp(w, lista, err, http.StatusOK)
+}
+
+// POST /api/v1/backup — snapshot do banco (admin). Devolve o caminho gravado.
+func (h *Handler) backup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if !h.exigePapel(w, r, model.PapelAdmin) {
+		return
+	}
+	caminho, err := h.svc.Backup(ator(r))
+	h.resp(w, map[string]any{"arquivo": caminho}, err, http.StatusOK)
 }
 
 // GET /api/v1/auditoria/verificar — recomputa a cadeia de hashes da trilha.

@@ -5,6 +5,8 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,6 +27,25 @@ func (s *Service) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInat
 }
 func (s *Service) Obter(id int64) (*model.SSI, error)      { return s.repo.ObterPorID(id) }
 func (s *Service) Resumo() (map[string]int, error)         { return s.repo.Resumo() }
+
+// Backup grava um snapshot do banco em backups/ssi-<timestamp>.db e devolve o
+// caminho. Ação administrativa (auditada). O diretório é criado se faltar.
+func (s *Service) Backup(ator string) (string, error) {
+	if ator == "" {
+		return "", model.ErrCampo("informe o usuário")
+	}
+	dir := "backups"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	nome := fmt.Sprintf("ssi-%s.db", time.Now().UTC().Format("20060102-150405"))
+	destino := filepath.Join(dir, nome)
+	if err := s.repo.Backup(destino); err != nil {
+		return "", err
+	}
+	s.audit(ator, "backup.gerado", nil, destino, nil)
+	return destino, nil
+}
 func (s *Service) Versoes(id int64) ([]model.Versao, error) { return s.repo.ListarVersoes(id) }
 func (s *Service) Auditoria(limite int) ([]model.EventoAuditoria, error) {
 	return s.repo.ListarAuditoria(limite)

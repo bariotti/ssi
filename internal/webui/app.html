@@ -269,6 +269,10 @@
       <div class="acoes" style="margin-top:10px"><button class="act" style="margin:0" onclick="salvarUsuario()">Salvar usuário</button></div>
       <div id="tabela_usuarios" style="margin-top:14px"><p class="mut">Carregando…</p></div>
     </div>
+    <div class="card">
+      <h2>Backup do banco <span class="mut">(snapshot consistente via VACUUM INTO)</span></h2>
+      <div class="acoes" style="margin-top:8px"><button class="sm" onclick="gerarBackup()">Gerar backup agora</button><span id="backup_res" style="margin-left:10px"></span></div>
+    </div>
   </section>
 </main>
 
@@ -986,6 +990,15 @@ async function salvarUsuario() {
     document.querySelectorAll('#u_papeis_chk input').forEach(c => c.checked = false);
     carregarUsuarios();
   } catch (e) { flash(e.message, false); }
+}
+
+async function gerarBackup() {
+  const el = $('#backup_res');
+  el.innerHTML = '<span class=mut>gerando…</span>';
+  try {
+    const r = await api('POST', '/api/v1/backup');
+    el.innerHTML = '<span class="pill" style="background:#2a6;color:#fff">✓ ' + escHtml(r.arquivo) + '</span>';
+  } catch (e) { el.innerHTML = '<span class=mut>' + e.message + '</span>'; }
 }
 
 // ---- Painel (dashboard) ----
