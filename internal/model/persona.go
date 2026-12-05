@@ -7,7 +7,15 @@ const (
 	Ident95P = "95P" // BIC (8 ou 11): :4!c//4!a2!a2!c[3!c]
 	Ident95Q = "95Q" // Nome e endereço (até 4 linhas de 35): :4!c//4*35x
 	Ident95R = "95R" // Clearing/proprietário (ex. ABA): :4!c/8c/34x
+	Ident95S = "95S" // ID alternativo: :4!c/[8c]/4!c/2!a/30x (tipo de ID + país + código)
 )
+
+// Tipos de ID aceitos na opção :95S (quando sem Data Source Scheme), conforme a
+// MT671: identificação alternativa de uma parte.
+var TiposID95S = map[string]bool{
+	"ARNU": true, "CCPT": true, "CHTY": true, "CORP": true,
+	"DRLC": true, "EMPL": true, "FIIN": true, "TXID": true,
+}
 
 // Limites de preenchimento conforme a MT671 (ISO 15022).
 const (
@@ -17,6 +25,7 @@ const (
 	limLinhasQ   = 4  // número de linhas (95Q)
 	limEsquemaR  = 8  // data source scheme (95R)
 	limCodigoR   = 34 // código proprietário (95R)
+	limCodigo95S = 30 // ID alternativo (95S)
 	limConta97A  = 35 // conta :97A
 	limContato   = 70  // :95a CONT — área/pessoa/telefone
 	limEmail     = 100 // :95a CONT — e-mail
@@ -29,7 +38,9 @@ type Persona struct {
 	BIC     string   `json:"bic,omitempty"`     // 95P
 	Nome    []string `json:"nome,omitempty"`    // 95Q: até 4 linhas de 35
 	Esquema string   `json:"esquema,omitempty"` // 95R: data source scheme (clearing), ≤8
-	Codigo  string   `json:"codigo,omitempty"`  // 95R: código proprietário (ex. ABA), ≤34
+	Codigo  string   `json:"codigo,omitempty"`  // 95R: código proprietário (ex. ABA), ≤34; 95S: ID alternativo ≤30
+	TipoID  string   `json:"tipo_id,omitempty"` // 95S: tipo de identificação (ARNU/CCPT/...), 4!c
+	Pais    string   `json:"pais,omitempty"`    // 95S: país (ISO 3166), 2!a
 	Conta   string   `json:"conta,omitempty"`   // :97A conta de caixa, ≤35
 
 	// Contato (:95a atributo CONT, opcional): área/pessoa/e-mail/telefone para
@@ -83,7 +94,8 @@ func (c Contato) Validar(papel string) error {
 
 // Vazia indica que nenhum dado identificador foi informado.
 func (p *Persona) Vazia() bool {
-	return p.BIC == "" && len(p.Nome) == 0 && p.Esquema == "" && p.Codigo == "" && p.Conta == ""
+	return p.BIC == "" && len(p.Nome) == 0 && p.Esquema == "" && p.Codigo == "" &&
+		p.TipoID == "" && p.Pais == "" && p.Conta == ""
 }
 
 // Normalizar limpa espaços, põe códigos em maiúsculas e aplica o tipo default.
@@ -92,6 +104,8 @@ func (p *Persona) Normalizar() {
 	p.BIC = strings.ToUpper(strings.TrimSpace(p.BIC))
 	p.Esquema = strings.ToUpper(strings.TrimSpace(p.Esquema))
 	p.Codigo = strings.TrimSpace(p.Codigo)
+	p.TipoID = strings.ToUpper(strings.TrimSpace(p.TipoID))
+	p.Pais = strings.ToUpper(strings.TrimSpace(p.Pais))
 	p.Conta = strings.TrimSpace(p.Conta)
 	var nome []string
 	for _, l := range p.Nome {
@@ -144,8 +158,21 @@ func (p *Persona) Validar(papel string) error {
 		if len(p.Codigo) > limCodigoR {
 			return ErrCampo(papel + ": código excede 34 caracteres (:95R)")
 		}
+	case Ident95S:
+		if p.Codigo == "" {
+			return ErrCampo(papel + ": informe o ID alternativo (:95S)")
+		}
+		if len(p.Codigo) > limCodigo95S {
+			return ErrCampo(papel + ": ID alternativo excede 30 caracteres (:95S)")
+		}
+		if p.TipoID != "" && !TiposID95S[p.TipoID] {
+			return ErrCampo(papel + ": tipo de ID inválido (:95S) — use ARNU/CCPT/CHTY/CORP/DRLC/EMPL/FIIN/TXID")
+		}
+		if p.Pais != "" && len(p.Pais) != 2 {
+			return ErrCampo(papel + ": país (:95S) deve ter 2 letras (ISO 3166)")
+		}
 	default:
-		return ErrCampo(papel + ": tipo de identificação inválido (use 95P, 95Q ou 95R)")
+		return ErrCampo(papel + ": tipo de identificação inválido (use 95P, 95Q, 95R ou 95S)")
 	}
 	return nil
 }

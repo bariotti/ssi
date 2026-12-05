@@ -1,23 +1,40 @@
 // Package mt671 traduz mensagens SWIFT MT671 (Standing Settlement Instruction
 // Update Notification) nas SSIs que elas carregam.
 //
-// Parser PRAGMÁTICO (1ª versão, ADR-004/ADR-009): lê o formato ISO 15022 por
-// tags (:TAG:conteúdo, qualificador após ':' e valor após '//') e mapeia os
-// campos que o sistema modela. Trata UMA SSI por mensagem (bloco plano). Deve
-// ser refinado com uma MT671 real; por isso a tela de importação mostra um
-// PREVIEW editável antes de gravar.
+// A MT671 é enviada pela SWIFT como resultado de uma MT670. Estrutura ISO 15022
+// (SWIFT Category 6 — Message Reference Guide) tratada por este parser:
 //
-// Mapeamento:
-//   :20C::SEME//     -> referência da mensagem
-//   :11A::...//CCC   -> moeda (ISO 4217)
-//   :98A::EFFD//data -> início de vigência
-//   :22F::MARK|FRNR//C -> produto(s) (:22F market area; repetível)
-//   :22F::PREF//C    -> preferência (PREF/ALT1/ALT2)
-//   :95a::ACCW//     -> banqueiro;  EREG/INT1 -> interm.1;  ERFE/INT2 -> interm.2
-//   :95a::BENM|AUTA//-> beneficiário;  demais :95P -> contraparte (BIC)
-//   :97A::...//      -> conta (:97A) da parte do mesmo qualificador (senão, banqueiro)
-//   :95a::CONT//     -> contato (área/pessoa/e-mail/telefone) da última persona lida;
-//                       linhas rotuladas (AREA:/PESSOA:/EMAIL:/TEL:) ou texto livre
+//	Sequência A — GENL (geral, obrigatória, não repetitiva)
+//	  :16R:GENL
+//	  :20C::SEME//      referência da mensagem (M)
+//	  :23G:FUNC[/SUB]   função (NEWM/CANC/AMND/REPL) + subfunção (DUPL/COPY/CODU) (M)
+//	  Subsequência A1 — LINK (ligações, opcional, repetitiva)
+//	    :16R:LINK  :20C::PREV//|::RELA//  :16S:LINK
+//	  :95a::SUBM//      parte submissora = contraparte dona das SSIs (M)
+//	  :95a::CONT//      contato (opcional)
+//	  :22F::UDTP//      tipo de atualização: CASH|SECU (M)
+//	  :97A::SAFE//      conta de custódia (opcional)
+//	  :16S:GENL
+//	Sequência B — SSIDET (detalhe da SSI, obrigatória, repetitiva — 1 SSI por bloco)
+//	  :16R:SSIDET
+//	  :22H::SSIP//      propósito: NEWS (nova) | RECO (reconfirmação) (M)
+//	  :20C::SSIR//      referência da SSI na contraparte (opcional)
+//	  :11A::SETT//      moeda de liquidação (ISO 4217) (M)
+//	  :98A|98C::EFFD//  data de vigência (M)
+//	  :22F::EFFD//      indicador de vigência: FUTU/OUTS/RCON/SETT/TRAD (opcional)
+//	  :22F::MARK//      área de mercado/produto: ANYY/FOEX/SECU/... (repetível)
+//	  Subsequência B1 — CSHPRTY (partes de caixa, obrigatória, repetitiva)
+//	    :16R:CSHPRTY
+//	    :95a::ACCW//|::INT1//|::INT2//|::BENM//|::ALTE//   parte (P/Q/R/S)
+//	    :97A::CASH//    conta de caixa DA PARTE deste bloco (opcional)
+//	    :16S:CSHPRTY
+//	  Subsequência B2 — OTHRDET (outros detalhes, opcional)
+//	    :16R:OTHRDET  :70E::ADTX//narrativa  :22F::PMTH//COVE  :16S:OTHRDET
+//	  :16S:SSIDET
+//	Sequência C — OTHRDET (outros detalhes gerais, opcional): :70E::ADTX// etc.
+//
+// Também aceita o formato PLANO (1ª versão): campos :TAG: soltos, uma única SSI,
+// sem blocos 16R/16S — mantido por retrocompatibilidade.
 package mt671
 
 import (
@@ -29,13 +46,36 @@ import (
 // ErrNaoImplementado mantido por compatibilidade (não é mais retornado).
 var ErrNaoImplementado = model.ErrCampo("parser de MT671 ainda não implementado")
 
+// Linkagem é uma referência da subsequência A1 (LINK) a outra mensagem.
+type Linkagem struct {
+	Tipo       string `json:"tipo"`       // PREV (anterior) | RELA (relacionada)
+	Referencia string `json:"referencia"` // :20C//
+}
+
+// DetalheSSI carrega os campos de conformidade de uma SSIDET que não têm lugar
+// no modelo de domínio (SSI), para o preview e a auditoria não perderem nada.
+type DetalheSSI struct {
+	RefSSI        string `json:"ref_ssi,omitempty"`          // :20C::SSIR
+	Proposito     string `json:"proposito,omitempty"`        // :22H::SSIP — NEWS | RECO
+	IndicadorEFFD string `json:"indicador_effd,omitempty"`   // :22F::EFFD — FUTU/OUTS/...
+	MetodoPagto   string `json:"metodo_pagamento,omitempty"` // :22F::PMTH — COVE
+}
+
 // Resultado é o conteúdo traduzido de uma MT671.
 type Resultado struct {
-	RefMensagem string      `json:"ref_mensagem"`
-	Funcao      string      `json:"funcao"`              // :23G: NEWM | CANC | AMND | REPL ...
-	Subfuncao   string      `json:"subfuncao,omitempty"` // :23G: subcampo (DUPL/COPY/CODU)
-	Remetente   string      `json:"remetente,omitempty"` // BIC do remetente (bloco 1), se houver envelope
-	SSIs        []model.SSI `json:"ssis"`
+	RefMensagem       string         `json:"ref_mensagem"`                 // :20C::SEME
+	Funcao            string         `json:"funcao"`                       // :23G: NEWM|CANC|AMND|REPL
+	Subfuncao         string         `json:"subfuncao,omitempty"`          // :23G: DUPL|COPY|CODU
+	Remetente         string         `json:"remetente,omitempty"`          // BIC do bloco 1 (envelope)
+	Submetente        string         `json:"submetente,omitempty"`         // :95a::SUBM (BIC ou nome)
+	ContatoSubmetente *model.Contato `json:"contato_submetente,omitempty"` // :95a::CONT
+	TipoAtualizacao   string         `json:"tipo_atualizacao,omitempty"`   // :22F::UDTP — CASH|SECU
+	ContaSafe         string         `json:"conta_safe,omitempty"`         // :97A::SAFE (GENL)
+	Narrativa         string         `json:"narrativa,omitempty"`          // :70E::ADTX da sequência C
+	MetodoPagto       string         `json:"metodo_pagamento,omitempty"`   // :22F::PMTH da sequência C
+	Linkagens         []Linkagem     `json:"linkagens,omitempty"`          // subsequência A1 (LINK)
+	SSIs              []model.SSI    `json:"ssis"`
+	Detalhes          []DetalheSSI   `json:"detalhes,omitempty"` // alinhado por índice com SSIs
 }
 
 type campo struct {
@@ -46,74 +86,266 @@ type campo struct {
 	linhas []string
 }
 
-// Parse recebe o texto cru de uma MT671 e devolve as SSIs contidas. Entende dois
-// formatos: (a) ENQUADRADO — com envelope FIN {1}{2}{4-} e blocos 16R/16S, com
-// um ou mais :16R:SSIDET (uma SSI por bloco), o assunto (contraparte) vindo da
-// GENL (:95P::SUBM); (b) PLANO (1ª versão / retrocompatível) — campos :TAG: soltos,
-// uma única SSI, assunto no primeiro :95P sem papel.
+// montagem acumula uma SSIDET em construção (SSI + personas por papel + detalhe).
+type montagem struct {
+	ssi      model.SSI
+	personas map[string]*model.Persona
+	detalhe  DetalheSSI
+}
+
+// Parse recebe o texto cru de uma MT671 e devolve as SSIs contidas, além dos
+// metadados de conformidade. Reconhece o formato ENQUADRADO (envelope FIN + blocos
+// 16R/16S) e, por retrocompatibilidade, o formato PLANO (campos soltos, 1 SSI).
 func Parse(texto string) (Resultado, error) {
 	if strings.TrimSpace(texto) == "" {
 		return Resultado{}, model.ErrCampo("mensagem MT671 vazia")
 	}
 	campos := tokenize(extrairBloco4(texto))
-
-	// Separa campos da GENL (cabeçalho) dos grupos :16R:SSIDET.
-	var genl []campo
-	var grupos [][]campo
-	var atual []campo
-	dentro := false
-	for _, c := range campos {
-		if c.tag == "16R" && c.qual == "SSIDET" {
-			dentro, atual = true, nil
-			continue
-		}
-		if c.tag == "16S" && c.qual == "SSIDET" {
-			dentro = false
-			grupos = append(grupos, atual)
-			continue
-		}
-		if dentro {
-			atual = append(atual, c)
-		} else {
-			genl = append(genl, c)
-		}
-	}
-
 	res := Resultado{Remetente: extrairRemetente(texto)}
-	for _, c := range genl {
-		if c.tag == "20C" && c.qual == "SEME" {
-			res.RefMensagem = c.valor
-		}
-		if c.tag == "23G" {
-			// :23G:FUNC[/SUBFUNC] — o código fica no qualificador (ex.: NEWM, CANC).
-			res.Funcao = strings.ToUpper(c.qual)
-			res.Subfuncao = strings.ToUpper(c.dss)
+
+	temBloco := false
+	for _, c := range campos {
+		if c.tag == "16R" {
+			temBloco = true
+			break
 		}
 	}
 
-	if len(grupos) == 0 {
-		// Formato PLANO: uma SSI com todos os campos (comportamento da 1ª versão).
+	if !temBloco {
+		for _, c := range campos {
+			if c.tag == "20C" && c.qual == "SEME" {
+				res.RefMensagem = c.valor
+			}
+			if c.tag == "23G" {
+				res.Funcao = strings.ToUpper(c.qual)
+				res.Subfuncao = strings.ToUpper(c.dss)
+			}
+		}
 		ssi := construir(campos, res.RefMensagem)
 		if ssi.BIC == "" && ssi.Moeda == "" && len(ssi.Produtos) == 0 {
 			return Resultado{}, model.ErrCampo("não reconheci campos de SSI na mensagem (confira o formato :TAG:)")
 		}
 		res.SSIs = []model.SSI{ssi}
+		res.Detalhes = []DetalheSSI{{}}
 		return res, nil
 	}
 
-	// Formato ENQUADRADO: o assunto (contraparte) é a parte submissora da GENL.
-	bic := assuntoBIC(genl)
-	for _, g := range grupos {
-		ssi := construirBloco(bic, g, res.RefMensagem)
-		if ssi.Moeda == "" && len(ssi.Produtos) == 0 && ssi.Banqueiro.Vazia() {
-			continue // bloco sem conteúdo de SSI
+	return parseEnquadrado(campos, res)
+}
+
+// parseEnquadrado percorre os blocos 16R/16S mantendo o contexto (sequência e
+// subsequência atuais), de modo que cada campo seja atribuído à parte certa —
+// em especial a conta :97A à parte :95a do MESMO bloco CSHPRTY.
+func parseEnquadrado(campos []campo, res Resultado) (Resultado, error) {
+	var submBIC, submNome string
+	var cur *montagem        // SSIDET em montagem (nil = fora de SSIDET)
+	var party *model.Persona // CSHPRTY em montagem
+	var role string          // papel da parte do CSHPRTY atual
+	ctx := ""                // "", "LINK", "CSHPRTY", "OTHRDET"
+
+	finalizeParty := func() {
+		if cur != nil && party != nil && role != "" && !party.Vazia() {
+			p := *party
+			cur.personas[role] = &p
 		}
-		res.SSIs = append(res.SSIs, ssi)
+		party = nil
+		role = ""
 	}
+	finalizeSSI := func() {
+		if cur == nil {
+			return
+		}
+		montarPersonas(&cur.ssi, cur.personas)
+		res.SSIs = append(res.SSIs, cur.ssi)
+		res.Detalhes = append(res.Detalhes, cur.detalhe)
+		cur = nil
+	}
+
+	for _, c := range campos {
+		if c.tag == "16R" {
+			switch c.qual {
+			case "LINK":
+				ctx = "LINK"
+			case "CSHPRTY":
+				ctx, party, role = "CSHPRTY", &model.Persona{}, ""
+			case "OTHRDET":
+				ctx = "OTHRDET"
+			case "SSIDET":
+				cur = &montagem{
+					ssi:      model.SSI{RefMensagem: res.RefMensagem, Origem: model.OrigemMT671},
+					personas: map[string]*model.Persona{},
+				}
+				ctx = ""
+			default: // GENL, DISPAR (DISPAR só existe na MT670; ignorado aqui)
+				ctx = ""
+			}
+			continue
+		}
+		if c.tag == "16S" {
+			switch c.qual {
+			case "CSHPRTY":
+				finalizeParty()
+				ctx = ""
+			case "SSIDET":
+				finalizeSSI()
+				ctx = ""
+			default: // LINK, OTHRDET, GENL, DISPAR
+				ctx = ""
+			}
+			continue
+		}
+
+		switch {
+		case ctx == "LINK":
+			if c.tag == "20C" && (c.qual == "PREV" || c.qual == "RELA") {
+				res.Linkagens = append(res.Linkagens, Linkagem{Tipo: c.qual, Referencia: c.valor})
+			}
+
+		case ctx == "CSHPRTY":
+			switch c.tag {
+			case "95P", "95Q", "95R", "95S":
+				if r := papelDe[c.qual]; r != "" {
+					role = r
+					*party = personaDe(c)
+				}
+			case "97A": // :97A::CASH// — conta da parte DESTE bloco
+				if party != nil {
+					party.Conta = c.valor
+				}
+			}
+
+		case ctx == "OTHRDET":
+			if cur != nil { // B2 — detalhes desta SSI
+				switch c.tag {
+				case "70E":
+					cur.ssi.Instrucoes = juntarNarrativa(cur.ssi.Instrucoes, c.linhas)
+				case "22F":
+					if c.qual == "PMTH" {
+						cur.detalhe.MetodoPagto = strings.ToUpper(c.valor)
+					}
+				}
+			} else { // Sequência C — detalhes gerais da mensagem
+				switch c.tag {
+				case "70E":
+					res.Narrativa = juntarNarrativa(res.Narrativa, c.linhas)
+				case "22F":
+					if c.qual == "PMTH" {
+						res.MetodoPagto = strings.ToUpper(c.valor)
+					}
+				}
+			}
+
+		case cur == nil: // Sequência A (GENL)
+			switch c.tag {
+			case "20C":
+				if c.qual == "SEME" {
+					res.RefMensagem = c.valor
+				}
+			case "23G":
+				res.Funcao = strings.ToUpper(c.qual)
+				res.Subfuncao = strings.ToUpper(c.dss)
+			case "95P", "95Q", "95R", "95S":
+				switch c.qual {
+				case "SUBM":
+					p := personaDe(c)
+					if p.Tipo == model.Ident95P {
+						submBIC = p.BIC
+					} else {
+						submNome = strings.Join(p.Nome, " / ")
+					}
+					res.Submetente = ou(submBIC, submNome)
+				case "CONT":
+					ct := parseContato(c.linhas)
+					res.ContatoSubmetente = &ct
+				}
+			case "22F":
+				if c.qual == "UDTP" {
+					res.TipoAtualizacao = strings.ToUpper(c.valor)
+				}
+			case "97A":
+				if c.qual == "SAFE" {
+					res.ContaSafe = c.valor
+				}
+			}
+
+		default: // dentro de SSIDET (fora de sub-bloco)
+			switch c.tag {
+			case "22H":
+				if c.qual == "SSIP" {
+					cur.detalhe.Proposito = strings.ToUpper(c.valor)
+				}
+			case "20C":
+				if c.qual == "SSIR" {
+					cur.detalhe.RefSSI = c.valor
+				}
+			case "11A":
+				if c.qual == "SETT" && cur.ssi.Moeda == "" {
+					cur.ssi.Moeda = strings.ToUpper(c.valor)
+				}
+			case "98A", "98C", "98E":
+				if c.qual == "EFFD" && cur.ssi.VigenteDe == "" {
+					cur.ssi.VigenteDe = formatarData(c.valor)
+				}
+			case "22F":
+				switch c.qual {
+				case "MARK", "FRNR":
+					if c.valor != "" {
+						cur.ssi.Produtos = append(cur.ssi.Produtos, strings.ToUpper(c.valor))
+					}
+				case "EFFD":
+					cur.detalhe.IndicadorEFFD = strings.ToUpper(c.valor)
+				case "PREF": // proprietário (fora do padrão MT671): slot da chave forte
+					cur.ssi.Preferencia = strings.ToUpper(c.valor)
+				}
+			}
+		}
+	}
+	finalizeParty()
+	finalizeSSI()
+
+	// A contraparte (dona das SSIs) é a parte submissora (:95a::SUBM) da GENL.
+	for i := range res.SSIs {
+		if res.SSIs[i].BIC == "" {
+			res.SSIs[i].BIC = submBIC
+		}
+		// Narrativa geral (sequência C) preenche instruções vazias.
+		if res.SSIs[i].Instrucoes == "" && res.Narrativa != "" {
+			res.SSIs[i].Instrucoes = res.Narrativa
+		}
+	}
+
 	if len(res.SSIs) == 0 {
 		return Resultado{}, model.ErrCampo("nenhum bloco SSIDET com conteúdo de SSI reconhecido")
 	}
 	return res, nil
+}
+
+// montarPersonas transfere o mapa de personas (por papel) para os campos da SSI.
+func montarPersonas(ssi *model.SSI, personas map[string]*model.Persona) {
+	if p := personas["banq"]; p != nil {
+		ssi.Banqueiro = *p
+	}
+	if p := personas["benef"]; p != nil {
+		ssi.Beneficiario = *p
+	}
+	if p := personas["int1"]; p != nil {
+		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 1, Persona: *p})
+	}
+	if p := personas["int2"]; p != nil {
+		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 2, Persona: *p})
+	}
+}
+
+// juntarNarrativa concatena linhas de :70E a uma narrativa já existente.
+func juntarNarrativa(atual string, linhas []string) string {
+	txt := strings.TrimSpace(strings.Join(linhas, "\n"))
+	if txt == "" {
+		return atual
+	}
+	if atual == "" {
+		return txt
+	}
+	return atual + "\n" + txt
 }
 
 // extrairBloco4 devolve o conteúdo do bloco de texto {4: ... -} de uma mensagem
@@ -151,94 +383,6 @@ func extrairRemetente(texto string) string {
 	return ""
 }
 
-// assuntoBIC descobre o BIC da contraparte (dona das SSIs) a partir da GENL:
-// prioriza :95P::SUBM (parte submissora); ignora :95P::SSIR (destinatário).
-func assuntoBIC(genl []campo) string {
-	var fallback string
-	for _, c := range genl {
-		if c.tag != "95P" {
-			continue
-		}
-		if c.qual == "SUBM" {
-			return strings.ToUpper(c.valor)
-		}
-		if c.qual != "SSIR" && papelDe[c.qual] == "" && fallback == "" {
-			fallback = strings.ToUpper(c.valor)
-		}
-	}
-	return fallback
-}
-
-// construirBloco monta uma SSI a partir dos campos de um :16R:SSIDET, com o BIC
-// da contraparte dado pela GENL.
-func construirBloco(bic string, campos []campo, ref string) model.SSI {
-	ssi := model.SSI{BIC: strings.ToUpper(bic), RefMensagem: ref, Origem: model.OrigemMT671}
-	personas := map[string]*model.Persona{}
-	get := func(papel string) *model.Persona {
-		if personas[papel] == nil {
-			personas[papel] = &model.Persona{}
-		}
-		return personas[papel]
-	}
-	ultimoPapel := ""
-	for _, c := range campos {
-		switch c.tag {
-		case "11A":
-			if ssi.Moeda == "" {
-				ssi.Moeda = strings.ToUpper(c.valor)
-			}
-		case "98A":
-			if c.qual == "EFFD" && ssi.VigenteDe == "" {
-				ssi.VigenteDe = formatarData(c.valor)
-			}
-		case "22F":
-			switch c.qual {
-			case "MARK", "FRNR":
-				if c.valor != "" {
-					ssi.Produtos = append(ssi.Produtos, strings.ToUpper(c.valor))
-				}
-			case "PREF":
-				ssi.Preferencia = strings.ToUpper(c.valor)
-			}
-		case "95P", "95Q", "95R":
-			if c.qual == "CONT" {
-				if ultimoPapel != "" {
-					get(ultimoPapel).Contato = parseContato(c.linhas)
-				}
-				break
-			}
-			if papel := papelDe[c.qual]; papel != "" {
-				*get(papel) = personaDe(c)
-				ultimoPapel = papel
-			}
-		case "97A":
-			papel := papelDe[c.qual]
-			if papel == "" {
-				papel = "banq"
-			}
-			get(papel).Conta = c.valor
-		}
-	}
-	montarPersonas(&ssi, personas)
-	return ssi
-}
-
-// montarPersonas transfere o mapa de personas (por papel) para os campos da SSI.
-func montarPersonas(ssi *model.SSI, personas map[string]*model.Persona) {
-	if p := personas["banq"]; p != nil {
-		ssi.Banqueiro = *p
-	}
-	if p := personas["benef"]; p != nil {
-		ssi.Beneficiario = *p
-	}
-	if p := personas["int1"]; p != nil {
-		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 1, Persona: *p})
-	}
-	if p := personas["int2"]; p != nil {
-		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 2, Persona: *p})
-	}
-}
-
 func tokenize(texto string) []campo {
 	var campos []campo
 	for _, raw := range strings.Split(texto, "\n") {
@@ -257,7 +401,7 @@ func tokenize(texto string) []campo {
 			parseConteudo(&c, rest[idx+1:])
 			campos = append(campos, c)
 		} else if len(campos) > 0 {
-			// continuação (ex.: linhas extras de nome/endereço do 95Q)
+			// continuação (ex.: linhas extras de nome/endereço do 95Q ou do 70E)
 			campos[len(campos)-1].linhas = append(campos[len(campos)-1].linhas, t)
 		}
 	}
@@ -278,7 +422,7 @@ func parseConteudo(c *campo, conteudo string) {
 			c.linhas = append(c.linhas, c.valor)
 		}
 	} else {
-		// formato com '/' (ex.: 95R -> QUAL/DSS/CODE)
+		// formato com '/' sem '//' (ex.: 95R/95S -> QUAL/DSS/CODE...)
 		partes := strings.Split(conteudo, "/")
 		if len(partes) > 0 {
 			c.qual = strings.TrimSpace(partes[0])
@@ -292,13 +436,18 @@ func parseConteudo(c *campo, conteudo string) {
 	}
 }
 
+// papelDe mapeia o qualificador da parte (:95a em CSHPRTY) para o papel na cadeia
+// de liquidação. Inclui os aliases legados (EREG/ERFE/AUTA) por compatibilidade.
 var papelDe = map[string]string{
 	"ACCW": "banq",
-	"EREG": "int1", "INT1": "int1",
-	"ERFE": "int2", "INT2": "int2",
+	"INT1": "int1", "EREG": "int1",
+	"INT2": "int2", "ERFE": "int2",
 	"BENM": "benef", "AUTA": "benef",
+	// ALTE (ID alternativo, :95S) não é um elo da cadeia: não ocupa slot.
 }
 
+// construir monta uma SSI a partir de campos PLANOS (formato da 1ª versão, sem
+// blocos 16R/16S). A conta :97A liga-se à última persona lida (ultimoPapel).
 func construir(campos []campo, ref string) model.SSI {
 	ssi := model.SSI{RefMensagem: ref, Origem: model.OrigemMT671}
 	personas := map[string]*model.Persona{}
@@ -308,14 +457,14 @@ func construir(campos []campo, ref string) model.SSI {
 		}
 		return personas[papel]
 	}
-	ultimoPapel := "" // persona mais recente, para associar o contato (:95a CONT)
+	ultimoPapel := "" // persona mais recente, p/ associar contato (:95a CONT) e conta (:97A)
 	for _, c := range campos {
 		switch c.tag {
 		case "11A":
 			if ssi.Moeda == "" {
 				ssi.Moeda = strings.ToUpper(c.valor)
 			}
-		case "98A":
+		case "98A", "98C", "98E":
 			if c.qual == "EFFD" && ssi.VigenteDe == "" {
 				ssi.VigenteDe = formatarData(c.valor)
 			}
@@ -328,8 +477,10 @@ func construir(campos []campo, ref string) model.SSI {
 			case "PREF":
 				ssi.Preferencia = strings.ToUpper(c.valor)
 			}
-		case "95P", "95Q", "95R":
-			if c.qual == "CONT" { // contato (:95a CONT) da última persona lida
+		case "70E":
+			ssi.Instrucoes = juntarNarrativa(ssi.Instrucoes, c.linhas)
+		case "95P", "95Q", "95R", "95S":
+			if c.qual == "CONT" { // contato da última persona lida
 				if ultimoPapel != "" {
 					get(ultimoPapel).Contato = parseContato(c.linhas)
 				}
@@ -339,12 +490,15 @@ func construir(campos []campo, ref string) model.SSI {
 			if papel := papelDe[c.qual]; papel != "" {
 				*get(papel) = p
 				ultimoPapel = papel
-			} else if ssi.BIC == "" && c.tag == "95P" {
+			} else if ssi.BIC == "" && c.tag == "95P" && c.qual != "SUBM" {
 				ssi.BIC = strings.ToUpper(c.valor) // contraparte (dona da SSI)
-				ultimoPapel = ""                   // contraparte não tem slot de persona
+				ultimoPapel = ""
+			} else if c.qual == "SUBM" {
+				ssi.BIC = strings.ToUpper(c.valor)
+				ultimoPapel = ""
 			}
 		case "97A":
-			papel := papelDe[c.qual]
+			papel := ultimoPapel
 			if papel == "" {
 				papel = "banq"
 			}
@@ -429,20 +583,39 @@ func personaDe(c campo) model.Persona {
 		return model.Persona{Tipo: model.Ident95Q, Nome: c.linhas}
 	case "95R":
 		return model.Persona{Tipo: model.Ident95R, Esquema: strings.ToUpper(c.dss), Codigo: c.valor}
+	case "95S":
+		// :95S:[DSS]/tipo/país/id — c.dss = tipo de ID; c.valor = "país/id".
+		p := model.Persona{Tipo: model.Ident95S, TipoID: strings.ToUpper(c.dss)}
+		if partes := strings.SplitN(c.valor, "/", 2); len(partes) == 2 {
+			p.Pais = strings.ToUpper(partes[0])
+			p.Codigo = partes[1]
+		} else {
+			p.Codigo = c.valor
+		}
+		return p
 	}
 	return model.Persona{}
 }
 
-// formatarData converte AAAAMMDD -> AAAA-MM-DD; devolve como está se não casar.
+// ou devolve a se não vazio, senão b.
+func ou(a, b string) string {
+	if strings.TrimSpace(a) == "" {
+		return b
+	}
+	return a
+}
+
+// formatarData converte AAAAMMDD[HHMMSS] -> AAAA-MM-DD; devolve como está se não casar.
 func formatarData(v string) string {
 	v = strings.TrimSpace(v)
-	if len(v) == 8 {
-		for _, r := range v {
+	if len(v) >= 8 {
+		d := v[:8]
+		for _, r := range d {
 			if r < '0' || r > '9' {
 				return v
 			}
 		}
-		return v[:4] + "-" + v[4:6] + "-" + v[6:]
+		return d[:4] + "-" + d[4:6] + "-" + d[6:]
 	}
 	return v
 }

@@ -591,6 +591,7 @@ function descPersona(p) {
   if (p.tipo === '95P') d = 'BIC ' + (p.bic || '');
   else if (p.tipo === '95Q') d = (p.nome || []).filter(Boolean).join(' / ');
   else if (p.tipo === '95R') d = 'clearing ' + (p.esquema || '') + ' · código ' + (p.codigo || '');
+  else if (p.tipo === '95S') d = 'ID alt' + (p.tipo_id ? ' ' + p.tipo_id : '') + (p.pais ? ' (' + p.pais + ')' : '') + ' · ' + (p.codigo || '');
   if (p.conta) d += ' · conta ' + p.conta;
   let html = `<span class=pill>${p.tipo}</span> ${d || '<span class=mut>—</span>'}`;
   const c = p.contato || {};
@@ -868,17 +869,45 @@ async function enviarSolicitacao() {
 function renderPreviewMT671(res) {
   const ssis = (res && res.ssis) || [];
   if (!ssis.length) return '<p class="mut">Nada reconhecido na mensagem.</p>';
-  return ssis.map(s => `<div class="sub">
+  const det = (res && res.detalhes) || [];
+  let html = '';
+  // Cabeçalho da mensagem (sequência A / GENL) — campos de conformidade.
+  if (res && (res.funcao || res.submetente || res.tipo_atualizacao || (res.linkagens || []).length)) {
+    const link = (res.linkagens || []).map(l => `${l.tipo} ${escHtml(l.referencia)}`).join(', ');
+    const ct = res.contato_submetente || {};
+    const ctTxt = [ct.area, ct.pessoa, ct.email, ct.telefone].filter(Boolean).map(escHtml).join(' · ');
+    html += `<div class="sub"><div class="kv">
+      <div class=k>Função (:23G)</div><div><span class=pill>${escHtml(res.funcao || '—')}</span>${res.subfuncao ? ' <span class=pill>' + escHtml(res.subfuncao) + '</span>' : ''}</div>
+      <div class=k>Remetente / Submetente</div><div>${escHtml(res.remetente || '—')} / <b>${escHtml(res.submetente || '—')}</b></div>
+      <div class=k>Tipo atualização (:22F UDTP)</div><div>${escHtml(res.tipo_atualizacao || '—')}</div>
+      ${res.conta_safe ? `<div class=k>Conta custódia (:97A SAFE)</div><div>${escHtml(res.conta_safe)}</div>` : ''}
+      ${link ? `<div class=k>Ligações (A1 LINK)</div><div>${link}</div>` : ''}
+      ${ctTxt ? `<div class=k>Contato (:95a CONT)</div><div>✉ ${ctTxt}</div>` : ''}
+    </div></div>`;
+  }
+  html += ssis.map((s, i) => {
+    const d = det[i] || {};
+    const extras = [
+      d.ref_ssi ? `Ref SSI ${escHtml(d.ref_ssi)}` : '',
+      d.proposito ? `Propósito ${escHtml(d.proposito)}` : '',
+      d.indicador_effd ? `Vig. ${escHtml(d.indicador_effd)}` : '',
+      d.metodo_pagamento ? `Pagto ${escHtml(d.metodo_pagamento)}` : '',
+    ].filter(Boolean).join(' · ');
+    return `<div class="sub">
+    <div class="mut" style="margin-bottom:4px">SSI ${i + 1}${extras ? ' — ' + extras : ''}</div>
     <div class="kv">
       <div class=k>Contraparte (BIC)</div><div>${s.bic || '<span class=mut>— não reconhecido</span>'}</div>
-      <div class=k>Moeda</div><div>${s.moeda || '—'}</div>
-      <div class=k>Produtos (:22F)</div><div>${(s.produtos || []).join(', ') || '—'}</div>
+      <div class=k>Moeda (:11A SETT)</div><div>${s.moeda || '—'}</div>
+      <div class=k>Produtos (:22F MARK)</div><div>${(s.produtos || []).join(', ') || '—'}</div>
       <div class=k>Preferência</div><div>${s.preferencia || 'PREF'}</div>
-      <div class=k>Vigência</div><div>${s.vigente_de || '—'}</div>
-      ${(s.intermediarios || []).map((p, i) => `<div class=k>Intermediário ${i + 1}</div><div>${descPersona(p)}</div>`).join('')}
-      <div class=k>Banqueiro</div><div>${descPersona(s.banqueiro)}</div>
-      <div class=k>Beneficiário</div><div>${descPersona(s.beneficiario)}</div>
-    </div></div>`).join('');
+      <div class=k>Vigência (:98a EFFD)</div><div>${s.vigente_de || '—'}</div>
+      ${(s.intermediarios || []).map((p, j) => `<div class=k>Intermediário ${j + 1}</div><div>${descPersona(p)}</div>`).join('')}
+      <div class=k>Banqueiro (:95a ACCW)</div><div>${descPersona(s.banqueiro)}</div>
+      <div class=k>Beneficiário (:95a BENM)</div><div>${descPersona(s.beneficiario)}</div>
+      ${s.instrucoes ? `<div class=k>Instruções (:70E)</div><div>${escHtml(s.instrucoes).replace(/\n/g, '<br>')}</div>` : ''}
+    </div></div>`;
+  }).join('');
+  return html;
 }
 async function previewMT671() {
   const texto = $('#mt_texto').value;
