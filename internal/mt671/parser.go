@@ -34,6 +34,7 @@ type Resultado struct {
 	RefMensagem string      `json:"ref_mensagem"`
 	Funcao      string      `json:"funcao"`              // :23G: NEWM | CANC | AMND | REPL ...
 	Subfuncao   string      `json:"subfuncao,omitempty"` // :23G: subcampo (DUPL/COPY/CODU)
+	Remetente   string      `json:"remetente,omitempty"` // BIC do remetente (bloco 1), se houver envelope
 	SSIs        []model.SSI `json:"ssis"`
 }
 
@@ -78,7 +79,7 @@ func Parse(texto string) (Resultado, error) {
 		}
 	}
 
-	res := Resultado{}
+	res := Resultado{Remetente: extrairRemetente(texto)}
 	for _, c := range genl {
 		if c.tag == "20C" && c.qual == "SEME" {
 			res.RefMensagem = c.valor
@@ -127,6 +128,27 @@ func extrairBloco4(texto string) string {
 		corpo = corpo[:j]
 	}
 	return corpo
+}
+
+// extrairRemetente lê o BIC do remetente do bloco 1 de uma mensagem FIN
+// ({1:F01<BIC8><terminal><filial>...}); "" se não houver envelope.
+func extrairRemetente(texto string) string {
+	i := strings.Index(texto, "{1:")
+	if i < 0 {
+		return ""
+	}
+	resto := texto[i+3:]
+	j := strings.Index(resto, "}")
+	if j < 0 {
+		return ""
+	}
+	conteudo := strings.TrimSpace(resto[:j]) // ex.: F01PEFIGB22AXXX0000000000
+	conteudo = strings.TrimPrefix(conteudo, "F01")
+	conteudo = strings.TrimPrefix(conteudo, "A01") // GPA/FIN alternativos
+	if len(conteudo) >= 8 {
+		return strings.ToUpper(conteudo[:8])
+	}
+	return ""
 }
 
 // assuntoBIC descobre o BIC da contraparte (dona das SSIs) a partir da GENL:

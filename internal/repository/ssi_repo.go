@@ -157,6 +157,12 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 	if !incluirInativas {
 		where = append(where, "status=?")
 		args = append(args, model.SSIAtiva)
+		// Vigência efetiva (RN-012): só SSI vigente hoje (datas ISO comparam como texto).
+		hoje := time.Now().UTC().Format("2006-01-02")
+		where = append(where, "(vigente_de='' OR vigente_de<=?)")
+		args = append(args, hoje)
+		where = append(where, "(vigente_ate='' OR vigente_ate>=?)")
+		args = append(args, hoje)
 	}
 	q := "SELECT " + colunasSSI + " FROM ssi"
 	if len(where) > 0 {
@@ -642,6 +648,73 @@ func (r *Repo) MensagemDaSSI(ssiID int64) (*model.MensagemBruta, error) {
 	}
 	m.RecebidaEm = parseT(rec)
 	return &m, nil
+}
+
+// ---- Triagem de sanções / embargo (denylist de BICs) ----
+
+// ListarBICsBloqueados devolve a lista de restrição.
+func (r *Repo) ListarBICsBloqueados() ([]model.BICBloqueado, error) {
+	rows, err := r.db.Query(`SELECT bic,motivo,criado_em,criado_por FROM bic_bloqueado ORDER BY bic`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.BICBloqueado
+	for rows.Next() {
+		var b model.BICBloqueado
+		var criado string
+		if err := rows.Scan(&b.BIC, &b.Motivo, &criado, &b.CriadoPor); err != nil {
+			return nil, err
+		}
+		b.CriadoEm = parseT(criado)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// BloquearBIC adiciona (ou atualiza o motivo de) um BIC na lista de restrição.
+func (r *Repo) BloquearBIC(bic, motivo, ator string) error {
+	bic = strings.ToUpper(strings.TrimSpace(bic))
+	if bic == "" {
+		return model.ErrCampo("informe o BIC a bloquear")
+	}
+	_, err := r.db.Exec(`INSERT INTO bic_bloqueado (bic,motivo,criado_em,criado_por) VALUES (?,?,?,?)
+		ON CONFLICT(bic) DO UPDATE SET motivo=excluded.motivo`, bic, strings.TrimSpace(motivo), fmtT(time.Now()), ator)
+	return err
+}
+
+// DesbloquearBIC remove um BIC da lista de restrição.
+func (r *Repo) DesbloquearBIC(bic string) error {
+	_, err := r.db.Exec(`DELETE FROM bic_bloqueado WHERE bic=?`, strings.ToUpper(strings.TrimSpace(bic)))
+	return err
+}
+
+// TriagemBICs devolve o primeiro BIC da lista que esteja restrito (e o motivo),
+// ou "" se nenhum. Consulta em um único SELECT.
+func (r *Repo) TriagemBICs(bics []string) (string, string, error) {
+	var limpos []any
+	visto := map[string]bool{}
+	for _, b := range bics {
+		b = strings.ToUpper(strings.TrimSpace(b))
+		if b == "" || visto[b] {
+			continue
+		}
+		visto[b] = true
+		limpos = append(limpos, b)
+	}
+	if len(limpos) == 0 {
+		return "", "", nil
+	}
+	ph := strings.TrimRight(strings.Repeat("?,", len(limpos)), ",")
+	var bic, motivo string
+	err := r.db.QueryRow(`SELECT bic,motivo FROM bic_bloqueado WHERE bic IN (`+ph+`) LIMIT 1`, limpos...).Scan(&bic, &motivo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return bic, motivo, nil
 }
 
 // SalvarMensagemBruta arquiva a mensagem recebida (RF-021).

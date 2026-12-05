@@ -39,6 +39,8 @@ func (h *Handler) Rotas() *http.ServeMux {
 	mux.HandleFunc("/api/v1/ssi/chave", h.chave)
 	mux.HandleFunc("/api/v1/mt670/pendentes", h.mt670Pendentes)
 	mux.HandleFunc("/api/v1/mt670/gerar/", h.mt670Gerar)
+	mux.HandleFunc("/api/v1/sancoes", h.sancoesColecao)
+	mux.HandleFunc("/api/v1/sancoes/", h.sancoesItem)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("/", h.raiz)
 	return mux
@@ -244,6 +246,38 @@ func (h *Handler) mt670Gerar(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := h.svc.GerarMT670(id, ator(r))
 	h.resp(w, msg, err, http.StatusOK)
+}
+
+// GET /api/v1/sancoes  |  POST /api/v1/sancoes {bic,motivo}
+func (h *Handler) sancoesColecao(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		lista, err := h.svc.ListarSancoes()
+		h.resp(w, lista, err, http.StatusOK)
+	case http.MethodPost:
+		var body struct {
+			BIC    string `json:"bic"`
+			Motivo string `json:"motivo"`
+		}
+		if !h.decode(w, r, &body) {
+			return
+		}
+		err := h.svc.BloquearBIC(body.BIC, body.Motivo, ator(r))
+		h.resp(w, map[string]any{"ok": err == nil}, err, http.StatusOK)
+	default:
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+	}
+}
+
+// DELETE /api/v1/sancoes/{bic}
+func (h *Handler) sancoesItem(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	bic := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/sancoes/"), "/")
+	err := h.svc.DesbloquearBIC(bic, ator(r))
+	h.resp(w, map[string]any{"ok": err == nil}, err, http.StatusOK)
 }
 
 func (h *Handler) auditoria(w http.ResponseWriter, r *http.Request) {

@@ -76,6 +76,7 @@
   <button data-tab="eq3">Pendências EQ3</button>
   <button data-tab="mt670">SSI Nostro (MT670)</button>
   <button data-tab="solic">Solicitações</button>
+  <button data-tab="sancoes">Sanções</button>
   <button data-tab="audit">Auditoria</button>
 </nav>
 <main>
@@ -184,6 +185,18 @@
     <div class="card">
       <h2>Solicitações pendentes</h2>
       <div id="tabela_solic"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="sancoes" hidden>
+    <div class="card">
+      <h2>Triagem de sanções / embargo <span class="mut">(BICs restritos — SSIs que os envolvam não são aplicadas)</span></h2>
+      <div class="row" style="margin-top:8px">
+        <div><label>BIC a bloquear</label><input id="s_bic" placeholder="ex. BANKRUXX"></div>
+        <div><label>Motivo <span class="mut">(opcional)</span></label><input id="s_motivo" placeholder="ex. OFAC SDN"></div>
+      </div>
+      <div class="acoes" style="margin-top:10px"><button class="act" style="margin:0" onclick="bloquearBIC()">Bloquear BIC</button></div>
+      <div id="tabela_sancoes" style="margin-top:14px"><p class="mut">Carregando…</p></div>
     </div>
   </section>
 
@@ -428,6 +441,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('section[data-pane]').forEach(s => s.hidden = s.dataset.pane !== b.dataset.tab);
   if (b.dataset.tab === 'eq3') carregarPendenciasEQ3();
   if (b.dataset.tab === 'mt670') carregarPendenciasMT670();
+  if (b.dataset.tab === 'sancoes') carregarSancoes();
   if (b.dataset.tab === 'solic') carregarSolic();
   if (b.dataset.tab === 'audit') carregarAudit();
 });
@@ -562,6 +576,39 @@ async function atribuirEQ3(id) {
     flash('ID EQ3 solicitado para a SSI #' + id + ' — pendente de aprovação (4 olhos).', true);
     carregarPendenciasEQ3();
   } catch (e) { flash(e.message, false); }
+}
+
+// ---- Triagem de sanções (denylist de BICs) ----
+async function carregarSancoes() {
+  try {
+    const lista = await api('GET', '/api/v1/sancoes');
+    const box = $('#tabela_sancoes');
+    if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhum BIC em restrição.</p>'; return; }
+    box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} BIC(s) em restrição.</p>
+      <table><thead><tr><th>BIC</th><th>Motivo</th><th>Desde</th><th>Por</th><th></th></tr></thead>
+      <tbody>${lista.map(s => `<tr>
+        <td><b>${escHtml(s.bic)}</b></td><td>${escHtml(s.motivo || '') || '<span class=mut>—</span>'}</td>
+        <td>${s.criado_em ? new Date(s.criado_em).toLocaleString('pt-BR') : '—'}</td><td>${escHtml(s.criado_por || '—')}</td>
+        <td><button class="sm no" onclick="desbloquearBIC('${escAttr(s.bic)}')">liberar</button></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function bloquearBIC() {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  const bic = ($('#s_bic').value || '').trim();
+  if (!bic) return flash('Informe o BIC.', false);
+  try {
+    await api('POST', '/api/v1/sancoes', { bic, motivo: ($('#s_motivo').value || '').trim() });
+    flash('BIC ' + bic.toUpperCase() + ' bloqueado.', true);
+    $('#s_bic').value = ''; $('#s_motivo').value = '';
+    carregarSancoes();
+  } catch (e) { flash(e.message, false); }
+}
+async function desbloquearBIC(bic) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  if (!confirm('Liberar o BIC ' + bic + ' da lista de restrição?')) return;
+  try { await api('DELETE', '/api/v1/sancoes/' + encodeURIComponent(bic)); flash('BIC liberado.', true); carregarSancoes(); }
+  catch (e) { flash(e.message, false); }
 }
 
 // ---- SSI Nostro: notificação ao mercado via MT670 (usuário único + auditoria) ----

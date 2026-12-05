@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS mensagem_bruta (
   conteudo     TEXT NOT NULL,
   origem       TEXT NOT NULL DEFAULT 'MT671'
 );
+
+CREATE TABLE IF NOT EXISTS bic_bloqueado (
+  bic        TEXT PRIMARY KEY,
+  motivo     TEXT NOT NULL DEFAULT '',
+  criado_em  TEXT NOT NULL,
+  criado_por TEXT NOT NULL DEFAULT ''
+);
 `
 
 // Abrir abre (ou cria) o banco em caminho e garante o schema.

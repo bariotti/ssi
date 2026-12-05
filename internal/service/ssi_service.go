@@ -53,6 +53,56 @@ func (s *Service) ChaveInfo(bic, moeda string, produtos []string) (map[string]an
 	return map[string]any{"ocupadas": ocupadas, "livres": livres, "produtos": produtos}, nil
 }
 
+// ---- Triagem de sanções / embargo (RN-013) ----
+
+// bicsDaSSI coleta os BICs (95P) envolvidos na SSI, para triagem.
+func bicsDaSSI(s model.SSI) []string {
+	bics := []string{s.BIC, s.Banqueiro.BIC, s.Beneficiario.BIC}
+	for _, it := range s.Intermediarios {
+		bics = append(bics, it.BIC)
+	}
+	return bics
+}
+
+// triagemSancao devolve erro de domínio se algum BIC da SSI estiver em restrição.
+func (s *Service) triagemSancao(ssi model.SSI) error {
+	bic, motivo, err := s.repo.TriagemBICs(bicsDaSSI(ssi))
+	if err != nil {
+		return err
+	}
+	if bic != "" {
+		msg := "BIC " + bic + " está em lista de restrição (sanções/embargo)"
+		if motivo != "" {
+			msg += ": " + motivo
+		}
+		return model.ErrCampo(msg)
+	}
+	return nil
+}
+
+// ListarSancoes / BloquearBIC / DesbloquearBIC administram a lista de restrição.
+func (s *Service) ListarSancoes() ([]model.BICBloqueado, error) { return s.repo.ListarBICsBloqueados() }
+func (s *Service) BloquearBIC(bic, motivo, ator string) error {
+	if ator == "" {
+		return model.ErrCampo("informe o usuário (X-Usuario)")
+	}
+	if err := s.repo.BloquearBIC(bic, motivo, ator); err != nil {
+		return err
+	}
+	s.audit(ator, "sancao.bloqueada", nil, strings.ToUpper(strings.TrimSpace(bic))+" "+motivo, nil)
+	return nil
+}
+func (s *Service) DesbloquearBIC(bic, ator string) error {
+	if ator == "" {
+		return model.ErrCampo("informe o usuário (X-Usuario)")
+	}
+	if err := s.repo.DesbloquearBIC(bic); err != nil {
+		return err
+	}
+	s.audit(ator, "sancao.liberada", nil, strings.ToUpper(strings.TrimSpace(bic)), nil)
+	return nil
+}
+
 // ---- Maker-checker (manual) ----
 
 // SolicitarCriar/Alterar/Excluir criam uma solicitação pendente (não gravam a SSI ainda).
@@ -64,6 +114,9 @@ func (s *Service) SolicitarCriar(payload model.SSI, maker string) (int64, error)
 	payload.ID = 0
 	payload.Normalizar()
 	if err := payload.Validar(); err != nil {
+		return 0, err
+	}
+	if err := s.triagemSancao(payload); err != nil {
 		return 0, err
 	}
 	if msg, err := s.repo.ConflitoEQ3(payload.BIC, payload.EQ3, 0); err != nil {
@@ -100,6 +153,9 @@ func (s *Service) SolicitarAlterar(id int64, payload model.SSI, maker string) (i
 	payload.ID = id
 	payload.Normalizar()
 	if err := payload.Validar(); err != nil {
+		return 0, err
+	}
+	if err := s.triagemSancao(payload); err != nil {
 		return 0, err
 	}
 	if msg, err := s.repo.ConflitoEQ3(payload.BIC, payload.EQ3, id); err != nil {
@@ -230,6 +286,9 @@ func (s *Service) ImportarMT671Texto(texto, ator string) ([]model.SSI, error) {
 	if err := s.conferirIdempotencia(res.RefMensagem, ator); err != nil {
 		return nil, err
 	}
+	// Proveniência (autoridade do emissor): registra remetente (bloco 1) e função.
+	s.audit(ator, "mt671.recebida", nil,
+		fmt.Sprintf("ref %s, função %s, remetente %s", res.RefMensagem, ou(res.Funcao, "NEWM"), ou(res.Remetente, "?")), nil)
 	msgID, _ := s.repo.SalvarMensagemBruta(res.RefMensagem, texto, "MT671")
 	if res.Funcao == model.FuncCANC {
 		return s.cancelarMT671(res.RefMensagem, res.SSIs, ator, msgID)
@@ -300,7 +359,7 @@ func (s *Service) aplicarMT671(ref string, ssis []model.SSI, ator string, msgID 
 		return nil, model.ErrCampo("nenhuma SSI na mensagem")
 	}
 	var out []model.SSI
-	var bloqueadas int
+	var bloqueadas, sancionadas int
 	for _, in := range ssis {
 		in.ID = 0 // MT671 casa pela chave natural (RN-007)
 		// Nunca deixar uma MT671 externa sobrescrever uma SSI NOSTRO (nossa): a
@@ -314,6 +373,12 @@ func (s *Service) aplicarMT671(ref string, ssis []model.SSI, ator string, msgID 
 			s.audit(ator, "mt671.bloqueada.nostro", nil,
 				fmt.Sprintf("MT671 (ref %s) tentou alterar SSI NOSTRO %s/%s/%s/%s — item rejeitado",
 					ref, chk.BIC, chk.Moeda, strings.Join(chk.Produtos, ","), chk.Preferencia), in)
+			continue
+		}
+		// Triagem de sanções: SSI com BIC restrito não é aplicada; alerta a mesa.
+		if err := s.triagemSancao(chk); err != nil {
+			sancionadas++
+			s.audit(ator, "mt671.bloqueada.sancao", nil, err.Error()+" (ref "+ref+")", in)
 			continue
 		}
 		in.Tipo = model.SSIVostro // toda SSI recebida por MT671 é VOSTRO (contraparte)
@@ -331,7 +396,11 @@ func (s *Service) aplicarMT671(ref string, ssis []model.SSI, ator string, msgID 
 		s.audit(ator, "mt671.bloqueios", nil,
 			fmt.Sprintf("%d item(ns) ignorado(s) por casar com SSI NOSTRO (ref %s)", bloqueadas, ref), nil)
 	}
-	s.audit(ator, "mt671.importada", nil, fmt.Sprintf("%d SSI(s) aplicada(s), %d bloqueada(s), ref %s", len(out), bloqueadas, ref), nil)
+	if sancionadas > 0 {
+		s.audit(ator, "mt671.bloqueios", nil,
+			fmt.Sprintf("%d item(ns) ignorado(s) por triagem de sanções (ref %s)", sancionadas, ref), nil)
+	}
+	s.audit(ator, "mt671.importada", nil, fmt.Sprintf("%d aplicada(s), %d NOSTRO-bloqueada(s), %d sancionada(s), ref %s", len(out), bloqueadas, sancionadas, ref), nil)
 	return out, nil
 }
 
@@ -356,6 +425,9 @@ func (s *Service) GerarMT670(id int64, ator string) (*model.MensagemBruta, error
 	if ssi.Tipo != model.SSINostro {
 		return nil, model.ErrCampo("MT670 só se aplica a SSI do tipo NOSTRO")
 	}
+	if err := s.triagemSancao(*ssi); err != nil {
+		return nil, model.ErrCampo("não é possível notificar o mercado: " + err.Error())
+	}
 	texto, ref := mt670.Gerar(*ssi)
 	msgID, err := s.repo.SalvarMensagemBruta(ref, texto, "MT670")
 	if err != nil {
@@ -367,6 +439,14 @@ func (s *Service) GerarMT670(id int64, ator string) (*model.MensagemBruta, error
 	}
 	s.audit(ator, "mt670.gerada", &ssi.ID, "ref "+ref, map[string]any{"ref_mensagem": ref, "conteudo": texto})
 	return &model.MensagemBruta{ID: msgID, Ref: ref, Conteudo: texto, Origem: "MT670"}, nil
+}
+
+// ou devolve a se não vazio, senão b (para rótulos de auditoria).
+func ou(a, b string) string {
+	if strings.TrimSpace(a) == "" {
+		return b
+	}
+	return a
 }
 
 func (s *Service) audit(ator, acao string, ssiID *int64, detalhe string, dados any) {
