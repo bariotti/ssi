@@ -71,8 +71,10 @@ func TestMT671Cancelamento(t *testing.T) {
 	}
 }
 
-// Vigência efetiva: SSI com início de vigência futuro não aparece na consulta ativa.
-func TestVigenciaEfetiva(t *testing.T) {
+// A vigência é um dado exposto, não um filtro: uma SSI ativa com vigência futura
+// (ou expirada) aparece normalmente na consulta. Os sistemas consumidores é que
+// aplicam a data. Só o status (inativa) oculta da consulta padrão.
+func TestVigenciaNaoFiltra(t *testing.T) {
 	s := novoSvc(t)
 	fut := model.SSI{BIC: "DEUTDEFF", Moeda: "EUR", Produtos: []string{"FOEX"}, VigenteDe: "2999-01-01",
 		Banqueiro: model.Persona{Tipo: model.Ident95P, BIC: "DEUTDEFFXXX"}}
@@ -83,10 +85,13 @@ func TestVigenciaEfetiva(t *testing.T) {
 	if err := s.Aprovar(id, "bob"); err != nil {
 		t.Fatalf("aprovar: %v", err)
 	}
-	if lista, _ := s.Consultar("DEUTDEFF", "EUR", "FOEX", "", false, false); len(lista) != 0 {
-		t.Fatalf("SSI futura não deveria aparecer na consulta vigente, veio %d", len(lista))
+	// Vigência futura NÃO deve esconder a SSI da consulta padrão.
+	if lista, _ := s.Consultar("DEUTDEFF", "EUR", "FOEX", "", false, false); len(lista) != 1 {
+		t.Fatalf("SSI com vigência futura deveria aparecer na consulta, veio %d", len(lista))
 	}
-	if lista, _ := s.Consultar("DEUTDEFF", "EUR", "FOEX", "", false, true); len(lista) != 1 {
-		t.Fatalf("SSI futura deveria aparecer com 'todos', veio %d", len(lista))
+	// A vigência também deve vir no payload (para o consumidor aplicar a regra).
+	lista, _ := s.Consultar("DEUTDEFF", "EUR", "FOEX", "", false, false)
+	if len(lista) == 1 && lista[0].VigenteDe != "2999-01-01" {
+		t.Fatalf("vigente_de deveria ser exposto, veio %q", lista[0].VigenteDe)
 	}
 }

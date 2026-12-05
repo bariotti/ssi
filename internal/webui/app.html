@@ -117,7 +117,7 @@
         <div><label>Produto <span class="mut">(:22F:)</span></label><select id="q_produto"><option value="">— todos —</option></select></div>
       </div>
       <div style="margin-top:8px"><label class="prodopt" style="display:inline-flex;gap:6px;align-items:center">
-        <input type="checkbox" id="q_todos" onchange="buscar()"> incluir inativas e futuras <span class="mut">(fora de vigência hoje)</span>
+        <input type="checkbox" id="q_todos" onchange="buscar()"> incluir inativas <span class="mut">(SSIs canceladas)</span>
       </label></div>
       <div class="acoes" style="margin-top:8px">
         <button class="act" style="margin:0" onclick="buscar()">Consultar</button>
@@ -1019,7 +1019,7 @@ async function carregarPainel() {
     const card = (n, rot, aba, alerta) =>
       `<div class="pcard${alerta && n > 0 ? ' alerta' : ''}" onclick="irParaAba('${aba}')"><div class="n">${n}</div><div class="r">${rot}</div></div>`;
     $('#painel_cards').innerHTML =
-      card(d.ssi_ativas, 'SSIs vigentes', 'consulta') +
+      card(d.ssi_ativas, 'SSIs ativas', 'consulta') +
       card(d.ssi_nostro, 'Nostro', 'consulta') +
       card(d.ssi_vostro, 'Vostro', 'consulta') +
       card(d.sem_eq3, 'Pendências EQ3', 'eq3', true) +

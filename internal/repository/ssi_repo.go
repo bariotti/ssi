@@ -158,14 +158,11 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 		args = append(args, moeda)
 	}
 	if !incluirInativas {
+		// A vigência (vigente_de/ate) é um DADO exposto via API; a regra de data é
+		// aplicada pelos sistemas consumidores, não aqui. A consulta só oculta SSIs
+		// inativas (canceladas). SSIs com vigência futura ou expirada continuam vindo.
 		where = append(where, "status=?")
 		args = append(args, model.SSIAtiva)
-		// Vigência efetiva (RN-012): só SSI vigente hoje (datas ISO comparam como texto).
-		hoje := time.Now().UTC().Format("2006-01-02")
-		where = append(where, "(vigente_de='' OR vigente_de<=?)")
-		args = append(args, hoje)
-		where = append(where, "(vigente_ate='' OR vigente_ate>=?)")
-		args = append(args, hoje)
 	}
 	q := "SELECT " + colunasSSI + " FROM ssi"
 	if len(where) > 0 {
@@ -220,9 +217,10 @@ func (r *Repo) Backup(destino string) error {
 	return err
 }
 
-// Resumo agrega contadores para o painel inicial (dashboard).
+// Resumo agrega contadores para o painel inicial (dashboard). A vigência não
+// filtra nada aqui: os contadores de SSI consideram todas as ativas (a regra de
+// data fica a cargo dos sistemas que consomem a API).
 func (r *Repo) Resumo() (map[string]int, error) {
-	hoje := time.Now().UTC().Format("2006-01-02")
 	um := func(q string, args ...any) (int, error) {
 		var n int
 		err := r.db.QueryRow(q, args...).Scan(&n)
@@ -234,13 +232,13 @@ func (r *Repo) Resumo() (map[string]int, error) {
 		q     string
 		args  []any
 	}
-	vigente := "status='" + model.SSIAtiva + "' AND (vigente_de='' OR vigente_de<=?) AND (vigente_ate='' OR vigente_ate>=?)"
+	ativa := "status='" + model.SSIAtiva + "'"
 	consultas := []par{
 		{"ssi_total", "SELECT COUNT(*) FROM ssi", nil},
-		{"ssi_ativas", "SELECT COUNT(*) FROM ssi WHERE " + vigente, []any{hoje, hoje}},
-		{"ssi_nostro", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
-		{"ssi_vostro", "SELECT COUNT(*) FROM ssi WHERE tipo<>? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
-		{"sem_eq3", "SELECT COUNT(*) FROM ssi WHERE (eq3 IS NULL OR eq3='') AND tipo<>? AND " + vigente, []any{model.SSINostro, hoje, hoje}},
+		{"ssi_ativas", "SELECT COUNT(*) FROM ssi WHERE " + ativa, nil},
+		{"ssi_nostro", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND " + ativa, []any{model.SSINostro}},
+		{"ssi_vostro", "SELECT COUNT(*) FROM ssi WHERE tipo<>? AND " + ativa, []any{model.SSINostro}},
+		{"sem_eq3", "SELECT COUNT(*) FROM ssi WHERE (eq3 IS NULL OR eq3='') AND tipo<>? AND " + ativa, []any{model.SSINostro}},
 		{"mt670_pendentes", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND mt670_pendente=1 AND status=?", []any{model.SSINostro, model.SSIAtiva}},
 		{"solic_pendentes", "SELECT COUNT(*) FROM solicitacao WHERE status=?", []any{model.SolicPendente}},
 		{"sancoes", "SELECT COUNT(*) FROM bic_bloqueado", nil},
