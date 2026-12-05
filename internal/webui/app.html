@@ -116,7 +116,10 @@
         <div><label>Moeda <span class="mut">(ISO 4217)</span></label><select id="q_moeda"><option value="">— todas —</option></select></div>
         <div><label>Produto <span class="mut">(:22F:)</span></label><select id="q_produto"><option value="">— todos —</option></select></div>
       </div>
-      <div class="acoes" style="margin-top:4px">
+      <div style="margin-top:8px"><label class="prodopt" style="display:inline-flex;gap:6px;align-items:center">
+        <input type="checkbox" id="q_todos" onchange="buscar()"> incluir inativas e futuras <span class="mut">(fora de vigência hoje)</span>
+      </label></div>
+      <div class="acoes" style="margin-top:8px">
         <button class="act" style="margin:0" onclick="buscar()">Consultar</button>
         <button class="sm" onclick="exportar('csv')">Exportar CSV</button>
         <button class="sm" onclick="exportar('json')">Exportar JSON</button>
@@ -611,9 +614,17 @@ function cadeia(s) {
   return elos.join(' → ') || '<span class=mut>—</span>';
 }
 
+function badgeVigencia(s) {
+  const hoje = new Date().toISOString().slice(0, 10);
+  if (s.status === 'inativa') return ' <span class="pill" style="background:#555;color:#fff">inativa</span>';
+  if (s.vigente_de && s.vigente_de > hoje) return ' <span class="pill" style="background:#36c;color:#fff">futura</span>';
+  if (s.vigente_ate && s.vigente_ate < hoje) return ' <span class="pill" style="background:#a33;color:#fff">expirada</span>';
+  return '';
+}
 async function buscar() {
   const p = new URLSearchParams();
   ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  if ($('#q_todos').checked) p.set('todos', '1');
   try {
     const lista = await api('GET', '/api/v1/ssi?' + p.toString());
     if (!lista || !lista.length) { $('#tabela_consulta').innerHTML = '<p class=mut>Nenhuma SSI encontrada.</p>'; return; }
@@ -622,7 +633,7 @@ async function buscar() {
       <th>BIC</th><th>Tipo</th><th>ID EQ3</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Cadeia de liquidação</th><th>Vigência</th><th>Origem</th><th></th></tr></thead>
       <tbody>${lista.map(s => `<tr>
         <td><b>${s.bic}</b></td><td>${tipoBadge(s)}</td><td>${s.eq3 || '<span class=mut>—</span>'}</td><td>${s.moeda}</td><td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td><td><span class="pill">${s.preferencia || 'PREF'}</span></td>
-        <td>${cadeia(s)}</td><td>${s.vigente_de || '<span class=mut>—</span>'}</td>
+        <td>${cadeia(s)}</td><td>${s.vigente_de || '<span class=mut>—</span>'}${badgeVigencia(s)}</td>
         <td><span class="badge b-${s.origem}">${s.origem}</span></td>
         <td><div class="acoes">
           <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
@@ -1025,6 +1036,7 @@ async function carregarPainel() {
 async function exportar(formato) {
   const p = new URLSearchParams();
   ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  if ($('#q_todos').checked) p.set('todos', '1');
   p.set('formato', formato);
   try {
     const r = await fetch('/api/v1/ssi/export?' + p.toString(), { headers: cabecalhos({}) });
