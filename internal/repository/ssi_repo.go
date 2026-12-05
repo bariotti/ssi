@@ -262,6 +262,30 @@ func (r *Repo) ConflitoEQ3(bic, eq3 string, excetoID int64) (string, error) {
 	return "", nil
 }
 
+// RefMT671JaProcessada diz se já arquivamos uma mensagem MT671 com essa referência
+// (:20C::SEME) — base da idempotência: a mesma mensagem não é reprocessada.
+func (r *Repo) RefMT671JaProcessada(ref string) (bool, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false, nil
+	}
+	var n int
+	err := r.db.QueryRow(`SELECT COUNT(1) FROM mensagem_bruta WHERE ref_mensagem=? AND origem LIKE 'MT671%'`, ref).Scan(&n)
+	return n > 0, err
+}
+
+// ObterPorChave carrega a SSI de uma chave natural (bic+moeda+produtos+preferência).
+func (r *Repo) ObterPorChave(bic, moeda, produtos, preferencia string) (*model.SSI, error) {
+	id, ok, err := r.idPorChave(r.db, strings.ToUpper(strings.TrimSpace(bic)), strings.ToUpper(strings.TrimSpace(moeda)), produtos, preferencia)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNaoEncontrado
+	}
+	return r.ObterPorID(id)
+}
+
 // ChaveEhNostro diz se a chave natural já pertence a uma SSI NOSTRO (nossa).
 // Usado na ingestão MT671 para NUNCA deixar uma mensagem externa sobrescrever
 // uma instrução nossa.

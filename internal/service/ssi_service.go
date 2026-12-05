@@ -205,12 +205,16 @@ func (s *Service) ImportarMT671JSON(ref string, ssis []model.SSI, ator string) (
 	if ator == "" {
 		ator = "MT671"
 	}
+	if err := s.conferirIdempotencia(ref, ator); err != nil {
+		return nil, err
+	}
 	bruto, _ := json.Marshal(map[string]any{"ref_mensagem": ref, "ssis": ssis})
 	msgID, _ := s.repo.SalvarMensagemBruta(ref, string(bruto), "MT671-JSON")
 	return s.aplicarMT671(ref, ssis, ator, msgID)
 }
 
-// ImportarMT671Texto parseia a MT671, arquiva a original e grava as SSIs.
+// ImportarMT671Texto parseia a MT671, arquiva a original e grava as SSIs. Honra a
+// função :23G: (NEWM aplica; CANC inativa) e a idempotência pela referência SEME.
 func (s *Service) ImportarMT671Texto(texto, ator string) ([]model.SSI, error) {
 	if ator == "" {
 		ator = "MT671"
@@ -219,8 +223,66 @@ func (s *Service) ImportarMT671Texto(texto, ator string) ([]model.SSI, error) {
 	if err != nil {
 		return nil, err
 	}
+	if res.Subfuncao == "DUPL" || res.Subfuncao == "CODU" {
+		s.audit(ator, "mt671.duplicada", nil, "ref "+res.RefMensagem+" marcada "+res.Subfuncao+" — ignorada", nil)
+		return nil, model.ErrCampo("mensagem MT671 marcada como duplicata (" + res.Subfuncao + ") — ignorada")
+	}
+	if err := s.conferirIdempotencia(res.RefMensagem, ator); err != nil {
+		return nil, err
+	}
 	msgID, _ := s.repo.SalvarMensagemBruta(res.RefMensagem, texto, "MT671")
+	if res.Funcao == model.FuncCANC {
+		return s.cancelarMT671(res.RefMensagem, res.SSIs, ator, msgID)
+	}
 	return s.aplicarMT671(res.RefMensagem, res.SSIs, ator, msgID)
+}
+
+// conferirIdempotencia barra o reprocessamento de uma mensagem já arquivada (mesma SEME).
+func (s *Service) conferirIdempotencia(ref, ator string) error {
+	dup, err := s.repo.RefMT671JaProcessada(ref)
+	if err != nil {
+		return err
+	}
+	if dup {
+		s.audit(ator, "mt671.duplicada", nil, "ref "+ref+" já processada — ignorada", nil)
+		return model.ErrCampo("mensagem MT671 com referência " + ref + " já foi processada (duplicada)")
+	}
+	return nil
+}
+
+// cancelarMT671 (:23G:CANC) inativa as SSIs cujas chaves vierem na mensagem.
+func (s *Service) cancelarMT671(ref string, ssis []model.SSI, ator string, msgID int64) ([]model.SSI, error) {
+	var out []model.SSI
+	for _, in := range ssis {
+		chk := in
+		chk.Normalizar()
+		produtos := strings.Join(chk.Produtos, ",")
+		if nostro, err := s.repo.ChaveEhNostro(chk.BIC, chk.Moeda, produtos, chk.Preferencia); err != nil {
+			return out, err
+		} else if nostro {
+			s.audit(ator, "mt671.bloqueada.nostro", nil,
+				fmt.Sprintf("MT671 CANC (ref %s) tentou cancelar SSI NOSTRO %s/%s/%s — rejeitado", ref, chk.BIC, chk.Moeda, produtos), in)
+			continue
+		}
+		atual, err := s.repo.ObterPorChave(chk.BIC, chk.Moeda, produtos, chk.Preferencia)
+		if err != nil {
+			s.audit(ator, "mt671.cancel.semssi", nil,
+				fmt.Sprintf("CANC sem SSI correspondente: %s/%s/%s (ref %s)", chk.BIC, chk.Moeda, produtos, ref), in)
+			continue
+		}
+		atual.Status = model.SSIInativa
+		saved, err := s.repo.Salvar(*atual, model.OrigemMT671, ref, ator)
+		if err != nil {
+			return out, err
+		}
+		if msgID > 0 {
+			s.repo.VincularMensagem(saved.ID, msgID)
+		}
+		s.audit(ator, "mt671.ssi.cancelada", &saved.ID, "ref "+ref, *saved)
+		out = append(out, *saved)
+	}
+	s.audit(ator, "mt671.importada", nil, fmt.Sprintf("CANC: %d SSI(s) inativada(s), ref %s", len(out), ref), nil)
+	return out, nil
 }
 
 // PreviewMT671 só traduz a mensagem (não grava) — alimenta a tela de importação.

@@ -36,6 +36,14 @@ const (
 	OpExcluir = "excluir"
 )
 
+// Função da mensagem MT671/MT670 (campo :23G:).
+const (
+	FuncNEWM = "NEWM" // nova notificação
+	FuncCANC = "CANC" // cancelamento (inativa a SSI)
+	FuncAMND = "AMND" // emenda (altera)
+	FuncREPL = "REPL" // substituição
+)
+
 // Status de uma solicitação (maker-checker).
 const (
 	SolicPendente  = "pendente"

@@ -32,7 +32,8 @@ var ErrNaoImplementado = model.ErrCampo("parser de MT671 ainda não implementado
 // Resultado é o conteúdo traduzido de uma MT671.
 type Resultado struct {
 	RefMensagem string      `json:"ref_mensagem"`
-	Funcao      string      `json:"funcao"`
+	Funcao      string      `json:"funcao"`              // :23G: NEWM | CANC | AMND | REPL ...
+	Subfuncao   string      `json:"subfuncao,omitempty"` // :23G: subcampo (DUPL/COPY/CODU)
 	SSIs        []model.SSI `json:"ssis"`
 }
 
@@ -44,27 +45,176 @@ type campo struct {
 	linhas []string
 }
 
-// Parse recebe o texto cru de uma MT671 e devolve as SSIs contidas.
+// Parse recebe o texto cru de uma MT671 e devolve as SSIs contidas. Entende dois
+// formatos: (a) ENQUADRADO — com envelope FIN {1}{2}{4-} e blocos 16R/16S, com
+// um ou mais :16R:SSIDET (uma SSI por bloco), o assunto (contraparte) vindo da
+// GENL (:95P::SUBM); (b) PLANO (1ª versão / retrocompatível) — campos :TAG: soltos,
+// uma única SSI, assunto no primeiro :95P sem papel.
 func Parse(texto string) (Resultado, error) {
 	if strings.TrimSpace(texto) == "" {
 		return Resultado{}, model.ErrCampo("mensagem MT671 vazia")
 	}
-	campos := tokenize(texto)
-	res := Resultado{}
+	campos := tokenize(extrairBloco4(texto))
+
+	// Separa campos da GENL (cabeçalho) dos grupos :16R:SSIDET.
+	var genl []campo
+	var grupos [][]campo
+	var atual []campo
+	dentro := false
 	for _, c := range campos {
+		if c.tag == "16R" && c.qual == "SSIDET" {
+			dentro, atual = true, nil
+			continue
+		}
+		if c.tag == "16S" && c.qual == "SSIDET" {
+			dentro = false
+			grupos = append(grupos, atual)
+			continue
+		}
+		if dentro {
+			atual = append(atual, c)
+		} else {
+			genl = append(genl, c)
+		}
+	}
+
+	res := Resultado{}
+	for _, c := range genl {
 		if c.tag == "20C" && c.qual == "SEME" {
 			res.RefMensagem = c.valor
 		}
 		if c.tag == "23G" {
-			res.Funcao = c.valor
+			// :23G:FUNC[/SUBFUNC] — o código fica no qualificador (ex.: NEWM, CANC).
+			res.Funcao = strings.ToUpper(c.qual)
+			res.Subfuncao = strings.ToUpper(c.dss)
 		}
 	}
-	ssi := construir(campos, res.RefMensagem)
-	if ssi.BIC == "" && ssi.Moeda == "" && len(ssi.Produtos) == 0 {
-		return Resultado{}, model.ErrCampo("não reconheci campos de SSI na mensagem (confira o formato :TAG:)")
+
+	if len(grupos) == 0 {
+		// Formato PLANO: uma SSI com todos os campos (comportamento da 1ª versão).
+		ssi := construir(campos, res.RefMensagem)
+		if ssi.BIC == "" && ssi.Moeda == "" && len(ssi.Produtos) == 0 {
+			return Resultado{}, model.ErrCampo("não reconheci campos de SSI na mensagem (confira o formato :TAG:)")
+		}
+		res.SSIs = []model.SSI{ssi}
+		return res, nil
 	}
-	res.SSIs = []model.SSI{ssi}
+
+	// Formato ENQUADRADO: o assunto (contraparte) é a parte submissora da GENL.
+	bic := assuntoBIC(genl)
+	for _, g := range grupos {
+		ssi := construirBloco(bic, g, res.RefMensagem)
+		if ssi.Moeda == "" && len(ssi.Produtos) == 0 && ssi.Banqueiro.Vazia() {
+			continue // bloco sem conteúdo de SSI
+		}
+		res.SSIs = append(res.SSIs, ssi)
+	}
+	if len(res.SSIs) == 0 {
+		return Resultado{}, model.ErrCampo("nenhum bloco SSIDET com conteúdo de SSI reconhecido")
+	}
 	return res, nil
+}
+
+// extrairBloco4 devolve o conteúdo do bloco de texto {4: ... -} de uma mensagem
+// FIN; se não houver envelope, devolve o texto como está.
+func extrairBloco4(texto string) string {
+	i := strings.Index(texto, "{4:")
+	if i < 0 {
+		return texto
+	}
+	corpo := texto[i+3:]
+	if j := strings.LastIndex(corpo, "-}"); j >= 0 {
+		corpo = corpo[:j]
+	}
+	return corpo
+}
+
+// assuntoBIC descobre o BIC da contraparte (dona das SSIs) a partir da GENL:
+// prioriza :95P::SUBM (parte submissora); ignora :95P::SSIR (destinatário).
+func assuntoBIC(genl []campo) string {
+	var fallback string
+	for _, c := range genl {
+		if c.tag != "95P" {
+			continue
+		}
+		if c.qual == "SUBM" {
+			return strings.ToUpper(c.valor)
+		}
+		if c.qual != "SSIR" && papelDe[c.qual] == "" && fallback == "" {
+			fallback = strings.ToUpper(c.valor)
+		}
+	}
+	return fallback
+}
+
+// construirBloco monta uma SSI a partir dos campos de um :16R:SSIDET, com o BIC
+// da contraparte dado pela GENL.
+func construirBloco(bic string, campos []campo, ref string) model.SSI {
+	ssi := model.SSI{BIC: strings.ToUpper(bic), RefMensagem: ref, Origem: model.OrigemMT671}
+	personas := map[string]*model.Persona{}
+	get := func(papel string) *model.Persona {
+		if personas[papel] == nil {
+			personas[papel] = &model.Persona{}
+		}
+		return personas[papel]
+	}
+	ultimoPapel := ""
+	for _, c := range campos {
+		switch c.tag {
+		case "11A":
+			if ssi.Moeda == "" {
+				ssi.Moeda = strings.ToUpper(c.valor)
+			}
+		case "98A":
+			if c.qual == "EFFD" && ssi.VigenteDe == "" {
+				ssi.VigenteDe = formatarData(c.valor)
+			}
+		case "22F":
+			switch c.qual {
+			case "MARK", "FRNR":
+				if c.valor != "" {
+					ssi.Produtos = append(ssi.Produtos, strings.ToUpper(c.valor))
+				}
+			case "PREF":
+				ssi.Preferencia = strings.ToUpper(c.valor)
+			}
+		case "95P", "95Q", "95R":
+			if c.qual == "CONT" {
+				if ultimoPapel != "" {
+					get(ultimoPapel).Contato = parseContato(c.linhas)
+				}
+				break
+			}
+			if papel := papelDe[c.qual]; papel != "" {
+				*get(papel) = personaDe(c)
+				ultimoPapel = papel
+			}
+		case "97A":
+			papel := papelDe[c.qual]
+			if papel == "" {
+				papel = "banq"
+			}
+			get(papel).Conta = c.valor
+		}
+	}
+	montarPersonas(&ssi, personas)
+	return ssi
+}
+
+// montarPersonas transfere o mapa de personas (por papel) para os campos da SSI.
+func montarPersonas(ssi *model.SSI, personas map[string]*model.Persona) {
+	if p := personas["banq"]; p != nil {
+		ssi.Banqueiro = *p
+	}
+	if p := personas["benef"]; p != nil {
+		ssi.Beneficiario = *p
+	}
+	if p := personas["int1"]; p != nil {
+		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 1, Persona: *p})
+	}
+	if p := personas["int2"]; p != nil {
+		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 2, Persona: *p})
+	}
 }
 
 func tokenize(texto string) []campo {
@@ -179,18 +329,7 @@ func construir(campos []campo, ref string) model.SSI {
 			get(papel).Conta = c.valor
 		}
 	}
-	if p := personas["banq"]; p != nil {
-		ssi.Banqueiro = *p
-	}
-	if p := personas["benef"]; p != nil {
-		ssi.Beneficiario = *p
-	}
-	if p := personas["int1"]; p != nil {
-		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 1, Persona: *p})
-	}
-	if p := personas["int2"]; p != nil {
-		ssi.Intermediarios = append(ssi.Intermediarios, model.Intermediario{Ordem: 2, Persona: *p})
-	}
+	montarPersonas(&ssi, personas)
 	return ssi
 }
 
