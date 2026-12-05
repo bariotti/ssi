@@ -44,7 +44,7 @@ func TestNostroMT670EBloqueioMT671(t *testing.T) {
 	}
 
 	// Gera a MT670 (usuário único + auditoria).
-	msg, err := s.GerarMT670(nostro.ID, "carol")
+	msg, err := s.GerarMT670(nostro.ID, "carol", "")
 	if err != nil {
 		t.Fatalf("gerar MT670: %v", err)
 	}

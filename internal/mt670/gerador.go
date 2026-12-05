@@ -53,10 +53,24 @@ import (
 // que redistribui a notificação via MT671. Ilustrativo (não conectado à FIN).
 const destinoServicoSSI = "SWFTXXXX"
 
+// Função da MT670 (campo :23G:) e propósito do SSI (:22H::SSIP):
+//   NEWM — nova SSI (SSIP NEWS); CANC — cancelamento (23G CANC); RECO — reconfirmação (SSIP RECO).
+func funcao23G(f string) (g23, ssip string) {
+	switch strings.ToUpper(strings.TrimSpace(f)) {
+	case model.FuncCANC:
+		return "CANC", "NEWS"
+	case "RECO":
+		return "NEWM", "RECO"
+	default:
+		return "NEWM", "NEWS"
+	}
+}
+
 // Gerar monta o texto completo de uma MT670 (blocos 1/2/4) a partir de uma SSI
-// NOSTRO e devolve (texto, referência da mensagem).
-func Gerar(s model.SSI) (texto, ref string) {
+// NOSTRO, com a função dada (NEWM/CANC/RECO), e devolve (texto, referência).
+func Gerar(s model.SSI, funcao string) (texto, ref string) {
 	ref = referencia(s)
+	g23, ssip := funcao23G(funcao)
 
 	// Bloco 4 — texto.
 	var b strings.Builder
@@ -65,7 +79,7 @@ func Gerar(s model.SSI) (texto, ref string) {
 	// Sequência A — General Information.
 	w(":16R:GENL")
 	w(":20C::SEME//%s", ref)
-	w(":23G:NEWM")
+	w(":23G:%s", g23)
 	// A2 — Distribution Parameter (dentro de GENL): distribuir a todos os bancos.
 	w(":16R:DISPAR")
 	w(":22H::SSIR//ALLL")
@@ -81,7 +95,7 @@ func Gerar(s model.SSI) (texto, ref string) {
 
 	// Sequência B — Standing Settlement Instruction Details.
 	w(":16R:SSIDET")
-	w(":22H::SSIP//NEWS") // propósito: SSI nova/atualizada
+	w(":22H::SSIP//%s", ssip) // propósito: NEWS (nova) | RECO (reconfirmação)
 	w(":20C::SSIR//SSI-%d", s.ID)
 	if s.Moeda != "" {
 		w(":11A::SETT//%s", s.Moeda)
@@ -114,6 +128,24 @@ func Gerar(s model.SSI) (texto, ref string) {
 	bloco2 := fmt.Sprintf("{2:I670%sN}", destinoServicoSSI)
 	bloco4 := "{4:\n" + corpo + "-}"
 	return bloco1 + bloco2 + "\n" + bloco4 + "\n", ref
+}
+
+// Validar confere o domínio dos campos antes de emitir a MT670 ao mercado
+// (evita distribuir uma mensagem com moeda/área de mercado inválida).
+func Validar(s model.SSI) error {
+	if s.BIC == "" {
+		return model.ErrCampo("SSI sem BIC — não é possível gerar MT670")
+	}
+	if !model.MoedaValida(s.Moeda) {
+		return model.ErrCampo("moeda inválida para MT670: " + s.Moeda)
+	}
+	if err := model.ValidarProdutos(s.Produtos); err != nil {
+		return err
+	}
+	if s.Banqueiro.Vazia() && len(s.Intermediarios) == 0 {
+		return model.ErrCampo("SSI sem cadeia de liquidação (banqueiro/intermediário) para a MT670")
+	}
+	return nil
 }
 
 // bloco escreve um sub-bloco CSHPRTY (:95a + :97A opcional) para uma persona.

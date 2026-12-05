@@ -411,10 +411,11 @@ func (s *Service) MT670Pendentes() ([]model.SSI, error) {
 	return s.repo.ListarMT670Pendentes()
 }
 
-// GerarMT670 monta a MT670 de uma SSI NOSTRO, arquiva no cadastro da SSI e zera
-// a pendência. Ação de usuário único (registrada em auditoria) — a mudança na
-// SSI já passou por maker-checker. Devolve a mensagem gerada.
-func (s *Service) GerarMT670(id int64, ator string) (*model.MensagemBruta, error) {
+// GerarMT670 monta a MT670 de uma SSI NOSTRO, valida o domínio, arquiva no
+// cadastro da SSI e zera a pendência. Ação de usuário único (auditada) — a
+// mudança na SSI já passou por maker-checker. A função (:23G:) vem de `acao`:
+// ""/"nova" => NEWM; "reconfirmar" => RECO; "cancelar" (ou SSI inativa) => CANC.
+func (s *Service) GerarMT670(id int64, ator, acao string) (*model.MensagemBruta, error) {
 	if ator == "" {
 		return nil, model.ErrCampo("informe o usuário (X-Usuario)")
 	}
@@ -428,7 +429,11 @@ func (s *Service) GerarMT670(id int64, ator string) (*model.MensagemBruta, error
 	if err := s.triagemSancao(*ssi); err != nil {
 		return nil, model.ErrCampo("não é possível notificar o mercado: " + err.Error())
 	}
-	texto, ref := mt670.Gerar(*ssi)
+	if err := mt670.Validar(*ssi); err != nil {
+		return nil, err
+	}
+	funcao := funcaoMT670(acao, ssi.Status)
+	texto, ref := mt670.Gerar(*ssi, funcao)
 	msgID, err := s.repo.SalvarMensagemBruta(ref, texto, "MT670")
 	if err != nil {
 		return nil, err
@@ -437,8 +442,23 @@ func (s *Service) GerarMT670(id int64, ator string) (*model.MensagemBruta, error
 	if err := s.repo.MarcarMT670Enviada(ssi.ID, msgID, quando); err != nil {
 		return nil, err
 	}
-	s.audit(ator, "mt670.gerada", &ssi.ID, "ref "+ref, map[string]any{"ref_mensagem": ref, "conteudo": texto})
+	s.audit(ator, "mt670.gerada", &ssi.ID, fmt.Sprintf("ref %s, função %s", ref, funcao),
+		map[string]any{"ref_mensagem": ref, "funcao": funcao, "conteudo": texto})
 	return &model.MensagemBruta{ID: msgID, Ref: ref, Conteudo: texto, Origem: "MT670"}, nil
+}
+
+// funcaoMT670 mapeia a ação da tela para a função :23G: (SSI inativa => CANC).
+func funcaoMT670(acao, status string) string {
+	switch strings.ToLower(strings.TrimSpace(acao)) {
+	case "cancelar":
+		return model.FuncCANC
+	case "reconfirmar":
+		return "RECO"
+	}
+	if status == model.SSIInativa {
+		return model.FuncCANC
+	}
+	return model.FuncNEWM
 }
 
 // ou devolve a se não vazio, senão b (para rótulos de auditoria).

@@ -533,6 +533,7 @@ async function abrirDetalhes(id) {
         : '<p class="mut" style="margin-top:14px">Sem mensagem original (cadastro manual).</p>'}
       <div class="acoes" style="margin-top:14px">
         <button class="sm" onclick="fecharModal();carregarParaEdicao(${s.id})">Editar</button>
+        ${s.tipo === 'NOSTRO' ? `<button class="sm" onclick="gerarMT670(${s.id},'reconfirmar')">Reconfirmar MT670</button>` : ''}
         <button class="sm no" onclick="fecharModal();excluir(${s.id})">Excluir</button>
       </div>`;
     $('#modal').hidden = false;
@@ -619,24 +620,28 @@ async function carregarPendenciasMT670() {
     $('#mt670_saida').innerHTML = '';
     if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhuma SSI NOSTRO aguardando MT670. 🎉</p>'; return; }
     box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} SSI(s) NOSTRO nova(s)/alterada(s). Gerar a MT670 notifica o mercado (a SWIFT a converte em MT671) e arquiva a mensagem na SSI.</p>
-      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Atualizada</th><th></th></tr></thead>
+      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Status</th><th>Atualizada</th><th></th></tr></thead>
       <tbody>${lista.map(s => `<tr>
         <td>${s.id}</td><td><b>${s.bic}</b></td><td>${s.moeda}</td>
         <td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td>
         <td><span class=pill>${s.preferencia || 'PREF'}</span></td>
+        <td>${s.status === 'inativa' ? '<span class="pill" style="background:#a33;color:#fff">inativa</span>' : '<span class=pill>ativa</span>'}</td>
         <td>${s.atualizado_em ? new Date(s.atualizado_em).toLocaleString('pt-BR') : '—'}</td>
         <td><div class="acoes">
           <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
-          <button class="act" style="margin:0" onclick="gerarMT670(${s.id})">Enviar MT670</button>
+          ${s.status === 'inativa'
+            ? `<button class="act no" style="margin:0" onclick="gerarMT670(${s.id},'cancelar')">Cancelar no mercado</button>`
+            : `<button class="act" style="margin:0" onclick="gerarMT670(${s.id})">Enviar MT670</button>`}
         </div></td>
       </tr>`).join('')}</tbody></table>`;
   } catch (e) { flash(e.message, false); }
 }
-async function gerarMT670(id) {
+async function gerarMT670(id, acao) {
   if (!usuario()) return flash('Informe o usuário no topo.', false);
-  if (!confirm('Gerar e enviar a MT670 da SSI NOSTRO #' + id + ' ao mercado?')) return;
+  const rotulo = acao === 'cancelar' ? 'MT670 de CANCELAMENTO' : acao === 'reconfirmar' ? 'MT670 de RECONFIRMAÇÃO' : 'MT670';
+  if (!confirm('Gerar e enviar ' + rotulo + ' da SSI NOSTRO #' + id + ' ao mercado?')) return;
   try {
-    const msg = await api('POST', '/api/v1/mt670/gerar/' + id);
+    const msg = await api('POST', '/api/v1/mt670/gerar/' + id + (acao ? '?acao=' + acao : ''));
     flash('MT670 gerada para a SSI #' + id + ' (ref ' + (msg.ref_mensagem || '') + ').', true);
     $('#mt670_saida').innerHTML = `<h2 style="margin:4px 0 6px">MT670 gerada — SSI #${id} <span class="mut">(ref ${escHtml(msg.ref_mensagem || '')})</span></h2>
       <pre class="msg671">${escHtml(msg.conteudo || '')}</pre>

@@ -244,7 +244,7 @@ func (h *Handler) mt670Gerar(w http.ResponseWriter, r *http.Request) {
 		h.erro(w, http.StatusBadRequest, "id inválido")
 		return
 	}
-	msg, err := h.svc.GerarMT670(id, ator(r))
+	msg, err := h.svc.GerarMT670(id, ator(r), r.URL.Query().Get("acao"))
 	h.resp(w, msg, err, http.StatusOK)
 }
 
