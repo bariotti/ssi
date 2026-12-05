@@ -477,12 +477,13 @@ async function carregarMoedas() {
 // Personas (campo :95a): banqueiro + até 2 intermediários + beneficiário, cada um 95P/95Q/95R.
 function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
 function contatoVazio() { return { area: '', pessoa: '', email: '', telefone: '' }; }
-function novaPersona() { return { tipo: '95P', bic: '', nome: ['', '', '', ''], esquema: '', codigo: '', conta: '', contato: contatoVazio() }; }
+function novaPersona() { return { tipo: '95P', bic: '', nome: ['', '', '', ''], esquema: '', codigo: '', tipo_id: '', pais: '', conta: '', contato: contatoVazio() }; }
 function personaFromSSI(p) {
   p = p || {}; const n = p.nome || [], c = p.contato || {};
-  return { tipo: p.tipo || '95P', bic: p.bic || '', nome: [n[0] || '', n[1] || '', n[2] || '', n[3] || ''], esquema: p.esquema || '', codigo: p.codigo || '', conta: p.conta || '',
+  return { tipo: p.tipo || '95P', bic: p.bic || '', nome: [n[0] || '', n[1] || '', n[2] || '', n[3] || ''], esquema: p.esquema || '', codigo: p.codigo || '', tipo_id: p.tipo_id || '', pais: p.pais || '', conta: p.conta || '',
     contato: { area: c.area || '', pessoa: c.pessoa || '', email: c.email || '', telefone: c.telefone || '' } };
 }
+const tiposID95S = ['ARNU', 'CCPT', 'CHTY', 'CORP', 'DRLC', 'EMPL', 'FIIN', 'TXID'];
 let banqueiro = novaPersona();
 let beneficiario = novaPersona();
 let intermediarios = [];
@@ -501,6 +502,7 @@ function personaPayload(p) {
   if (p.tipo === '95P') o.bic = (p.bic || '').trim();
   else if (p.tipo === '95Q') o.nome = (p.nome || []).map(s => (s || '').trim()).filter(Boolean);
   else if (p.tipo === '95R') { o.esquema = (p.esquema || '').trim(); o.codigo = (p.codigo || '').trim(); }
+  else if (p.tipo === '95S') { o.tipo_id = (p.tipo_id || '').trim(); o.pais = (p.pais || '').trim(); o.codigo = (p.codigo || '').trim(); }
   const ct = p.contato || {};
   const contato = { area: (ct.area || '').trim(), pessoa: (ct.pessoa || '').trim(), email: (ct.email || '').trim(), telefone: (ct.telefone || '').trim() };
   if (contato.area || contato.pessoa || contato.email || contato.telefone) o.contato = contato;
@@ -512,6 +514,7 @@ function personaHTML(id, p) {
       <option value="95P"${p.tipo === '95P' ? ' selected' : ''}>95P — BIC</option>
       <option value="95Q"${p.tipo === '95Q' ? ' selected' : ''}>95Q — Nome e endereço</option>
       <option value="95R"${p.tipo === '95R' ? ' selected' : ''}>95R — Clearing / ABA</option>
+      <option value="95S"${p.tipo === '95S' ? ' selected' : ''}>95S — ID alternativo</option>
     </select>`;
   let campos = '';
   if (p.tipo === '95P') {
@@ -520,11 +523,19 @@ function personaHTML(id, p) {
   } else if (p.tipo === '95Q') {
     campos = `<label>Nome e endereço <span class=mut>(até 4 linhas de 35)</span></label>` +
       [0, 1, 2, 3].map(i => `<input maxlength="35" placeholder="linha ${i + 1}" value="${escAttr(p.nome[i] || '')}" oninput="setPersonaNome('${id}',${i},this.value)" style="margin-bottom:4px">`).join('');
-  } else {
+  } else if (p.tipo === '95R') {
     campos = `<div class="row">
       <div><label>Clearing / scheme <span class=mut>(≤8)</span></label><input maxlength="8" placeholder="ex. USABA" value="${escAttr(p.esquema)}" oninput="setPersona('${id}','esquema',this.value)"></div>
       <div><label>Código <span class=mut>(≤34, ex. ABA)</span></label><input maxlength="34" value="${escAttr(p.codigo)}" oninput="setPersona('${id}','codigo',this.value)"></div>
     </div>`;
+  } else {
+    const opts = ['<option value="">— tipo —</option>'].concat(tiposID95S.map(t => `<option value="${t}"${p.tipo_id === t ? ' selected' : ''}>${t}</option>`)).join('');
+    campos = `<div class="row">
+      <div><label>Tipo de ID</label><select onchange="setPersona('${id}','tipo_id',this.value)">${opts}</select></div>
+      <div><label>País <span class=mut>(2 letras, ISO 3166)</span></label><input maxlength="2" placeholder="BR" value="${escAttr(p.pais)}" oninput="setPersona('${id}','pais',this.value)"></div>
+    </div>
+    <label>ID alternativo <span class=mut>(≤30)</span></label>
+    <input maxlength="30" value="${escAttr(p.codigo)}" oninput="setPersona('${id}','codigo',this.value)">`;
   }
   const conta = `<label>Conta <span class=mut>(:97A, ≤35, opcional)</span></label>
     <input maxlength="35" value="${escAttr(p.conta)}" oninput="setPersona('${id}','conta',this.value)">`;
@@ -583,6 +594,7 @@ function personaLabel(p) {
   if (!p) return '';
   if (p.tipo === '95Q') return (p.nome && p.nome[0]) ? p.nome[0] : '';
   if (p.tipo === '95R') return [p.esquema, p.codigo].filter(Boolean).join(' ');
+  if (p.tipo === '95S') return [p.tipo_id, p.pais, p.codigo].filter(Boolean).join(' ');
   return p.bic || '';
 }
 function descPersona(p) {
