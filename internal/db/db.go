@@ -89,13 +89,15 @@ CREATE TABLE IF NOT EXISTS solicitacao (
 CREATE INDEX IF NOT EXISTS ix_solic_status ON solicitacao(status);
 
 CREATE TABLE IF NOT EXISTS auditoria (
-  id      INTEGER PRIMARY KEY AUTOINCREMENT,
-  em      TEXT NOT NULL,
-  ator    TEXT NOT NULL DEFAULT '',
-  acao    TEXT NOT NULL,
-  ssi_id  INTEGER,
-  detalhe TEXT NOT NULL DEFAULT '',
-  dados   TEXT NOT NULL DEFAULT ''
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  em        TEXT NOT NULL,
+  ator      TEXT NOT NULL DEFAULT '',
+  acao      TEXT NOT NULL,
+  ssi_id    INTEGER,
+  detalhe   TEXT NOT NULL DEFAULT '',
+  dados     TEXT NOT NULL DEFAULT '',
+  prev_hash TEXT NOT NULL DEFAULT '',
+  hash      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_audit_em ON auditoria(em);
 
@@ -113,6 +115,32 @@ CREATE TABLE IF NOT EXISTS bic_bloqueado (
   criado_em  TEXT NOT NULL,
   criado_por TEXT NOT NULL DEFAULT ''
 );
+
+-- Triggers que garantem, no banco, a relação 1:1 entre ID EQ3 e BIC (RN-013):
+-- um EQ3 não pode pertencer a dois BICs e um BIC não pode ter dois EQ3 (defesa
+-- em profundidade além da validação da aplicação; fecha brecha de concorrência).
+CREATE TRIGGER IF NOT EXISTS trg_eq3_ins
+BEFORE INSERT ON ssi
+WHEN NEW.eq3 <> ''
+BEGIN
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM ssi WHERE eq3=NEW.eq3 AND bic<>NEW.bic)
+      THEN RAISE(ABORT,'EQ3 ja pertence a outra contraparte')
+    WHEN EXISTS (SELECT 1 FROM ssi WHERE bic=NEW.bic AND eq3<>'' AND eq3<>NEW.eq3)
+      THEN RAISE(ABORT,'contraparte ja possui outro EQ3')
+  END;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_eq3_upd
+BEFORE UPDATE OF eq3, bic ON ssi
+WHEN NEW.eq3 <> ''
+BEGIN
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM ssi WHERE eq3=NEW.eq3 AND bic<>NEW.bic AND id<>NEW.id)
+      THEN RAISE(ABORT,'EQ3 ja pertence a outra contraparte')
+    WHEN EXISTS (SELECT 1 FROM ssi WHERE bic=NEW.bic AND eq3<>'' AND eq3<>NEW.eq3 AND id<>NEW.id)
+      THEN RAISE(ABORT,'contraparte ja possui outro EQ3')
+  END;
+END;
 `
 
 // Abrir abre (ou cria) o banco em caminho e garante o schema.
@@ -144,6 +172,7 @@ func migrarColunas(conn *sql.DB) error {
 		{"ssi_intermediario", "tipo"}, {"ssi_intermediario", "esquema"}, {"ssi_intermediario", "codigo"},
 		{"ssi", "banqueiro_contato"}, {"ssi", "beneficiario_contato"}, {"ssi_intermediario", "contato"},
 		{"ssi", "eq3"},
+		{"auditoria", "prev_hash"}, {"auditoria", "hash"},
 	}
 	for _, a := range alvo {
 		existe, err := colunaExiste(conn, a.tabela, a.coluna)

@@ -2,11 +2,14 @@
 package repository
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -583,19 +586,59 @@ func (r *Repo) DecidirSolicitacao(id int64, status, checker, motivo string) erro
 
 func (r *Repo) Auditar(ev model.EventoAuditoria) error {
 	var ssiID any
+	ssiStr := ""
 	if ev.SSIID != nil {
 		ssiID = *ev.SSIID
+		ssiStr = strconv.FormatInt(*ev.SSIID, 10)
 	}
-	_, err := r.db.Exec(`INSERT INTO auditoria (em,ator,acao,ssi_id,detalhe,dados) VALUES (?,?,?,?,?,?)`,
-		fmtT(time.Now()), ev.Ator, ev.Acao, ssiID, ev.Detalhe, ev.Dados)
+	em := fmtT(time.Now())
+	// Encadeamento: hash(prev_hash + campos) — adulterar um evento quebra a cadeia.
+	var prev string
+	r.db.QueryRow(`SELECT hash FROM auditoria ORDER BY id DESC LIMIT 1`).Scan(&prev)
+	h := hashAudit(prev, em, ev.Ator, ev.Acao, ssiStr, ev.Detalhe, ev.Dados)
+	_, err := r.db.Exec(`INSERT INTO auditoria (em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?)`,
+		em, ev.Ator, ev.Acao, ssiID, ev.Detalhe, ev.Dados, prev, h)
 	return err
+}
+
+// hashAudit calcula o SHA-256 (hex) de um evento, encadeado ao hash anterior.
+func hashAudit(prev, em, ator, acao, ssiID, detalhe, dados string) string {
+	sum := sha256.Sum256([]byte(prev + "\x1f" + em + "\x1f" + ator + "\x1f" + acao + "\x1f" + ssiID + "\x1f" + detalhe + "\x1f" + dados))
+	return hex.EncodeToString(sum[:])
+}
+
+// VerificarAuditoria recomputa a cadeia de hashes. Devolve (ok, idDoPrimeiroEventoAdulterado).
+func (r *Repo) VerificarAuditoria() (bool, int64, error) {
+	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash FROM auditoria ORDER BY id`)
+	if err != nil {
+		return false, 0, err
+	}
+	defer rows.Close()
+	prev := ""
+	for rows.Next() {
+		var id int64
+		var em, ator, acao, detalhe, dados, ph, h string
+		var ssiID sql.NullInt64
+		if err := rows.Scan(&id, &em, &ator, &acao, &ssiID, &detalhe, &dados, &ph, &h); err != nil {
+			return false, 0, err
+		}
+		ssiStr := ""
+		if ssiID.Valid {
+			ssiStr = strconv.FormatInt(ssiID.Int64, 10)
+		}
+		if ph != prev || hashAudit(prev, em, ator, acao, ssiStr, detalhe, dados) != h {
+			return false, id, nil
+		}
+		prev = h
+	}
+	return true, 0, rows.Err()
 }
 
 func (r *Repo) ListarAuditoria(limite int) ([]model.EventoAuditoria, error) {
 	if limite <= 0 {
 		limite = 200
 	}
-	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados FROM auditoria ORDER BY id DESC LIMIT ?`, limite)
+	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash FROM auditoria ORDER BY id DESC LIMIT ?`, limite)
 	if err != nil {
 		return nil, err
 	}
@@ -605,7 +648,7 @@ func (r *Repo) ListarAuditoria(limite int) ([]model.EventoAuditoria, error) {
 		var ev model.EventoAuditoria
 		var em string
 		var ssiID sql.NullInt64
-		if err := rows.Scan(&ev.ID, &em, &ev.Ator, &ev.Acao, &ssiID, &ev.Detalhe, &ev.Dados); err != nil {
+		if err := rows.Scan(&ev.ID, &em, &ev.Ator, &ev.Acao, &ssiID, &ev.Detalhe, &ev.Dados, &ev.PrevHash, &ev.Hash); err != nil {
 			return nil, err
 		}
 		ev.Em = parseT(em)
@@ -728,8 +771,18 @@ func (r *Repo) SalvarMensagemBruta(ref, conteudo, origem string) (int64, error) 
 }
 
 func traduzErro(err error) error {
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") {
-		return fmt.Errorf("já existe SSI com essa chave (BIC+moeda+produto)")
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "unique"):
+		return model.ErrCampo("já existe SSI com essa chave (BIC+moeda+produto)")
+	case strings.Contains(msg, "EQ3 ja pertence"):
+		return model.ErrCampo("o ID EQ3 já pertence a outra contraparte (restrição do banco)")
+	case strings.Contains(msg, "ja possui outro EQ3"):
+		return model.ErrCampo("a contraparte já possui outro ID EQ3 (restrição do banco)")
 	}
 	return err
 }

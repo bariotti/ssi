@@ -28,6 +28,15 @@ func (s *Service) Versoes(id int64) ([]model.Versao, error) { return s.repo.List
 func (s *Service) Auditoria(limite int) ([]model.EventoAuditoria, error) {
 	return s.repo.ListarAuditoria(limite)
 }
+
+// VerificarAuditoria recomputa a cadeia de hashes da trilha (prova de não-adulteração).
+func (s *Service) VerificarAuditoria() (map[string]any, error) {
+	ok, bad, err := s.repo.VerificarAuditoria()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"integra": ok, "evento_adulterado": bad}, nil
+}
 func (s *Service) ListarSolicitacoes(status string) ([]model.Solicitacao, error) {
 	return s.repo.ListarSolicitacoes(status)
 }

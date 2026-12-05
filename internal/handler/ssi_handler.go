@@ -33,6 +33,7 @@ func (h *Handler) Rotas() *http.ServeMux {
 	mux.HandleFunc("/api/v1/solicitacoes", h.solicitacoesColecao)
 	mux.HandleFunc("/api/v1/solicitacoes/", h.solicitacoesItem)
 	mux.HandleFunc("/api/v1/auditoria", h.auditoria)
+	mux.HandleFunc("/api/v1/auditoria/verificar", h.auditoriaVerificar)
 	mux.HandleFunc("/api/v1/produtos", h.produtos)
 	mux.HandleFunc("/api/v1/moedas", h.moedas)
 	mux.HandleFunc("/api/v1/preferencias", h.preferencias)
@@ -284,6 +285,12 @@ func (h *Handler) auditoria(w http.ResponseWriter, r *http.Request) {
 	limite, _ := strconv.Atoi(r.URL.Query().Get("limite"))
 	lista, err := h.svc.Auditoria(limite)
 	h.resp(w, lista, err, http.StatusOK)
+}
+
+// GET /api/v1/auditoria/verificar — recomputa a cadeia de hashes da trilha.
+func (h *Handler) auditoriaVerificar(w http.ResponseWriter, r *http.Request) {
+	res, err := h.svc.VerificarAuditoria()
+	h.resp(w, res, err, http.StatusOK)
 }
 
 // ---- helpers ----

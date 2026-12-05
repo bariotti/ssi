@@ -185,15 +185,17 @@ type Solicitacao struct {
 	DecididoEm *time.Time `json:"decidido_em,omitempty"`
 }
 
-// EventoAuditoria é uma entrada da trilha global.
+// EventoAuditoria é uma entrada da trilha global, encadeada por hash (imutável).
 type EventoAuditoria struct {
-	ID      int64     `json:"id"`
-	Em      time.Time `json:"em"`
-	Ator    string    `json:"ator"`
-	Acao    string    `json:"acao"`
-	SSIID   *int64    `json:"ssi_id,omitempty"`
-	Detalhe string    `json:"detalhe,omitempty"`
-	Dados   string    `json:"dados,omitempty"` // JSON livre
+	ID       int64     `json:"id"`
+	Em       time.Time `json:"em"`
+	Ator     string    `json:"ator"`
+	Acao     string    `json:"acao"`
+	SSIID    *int64    `json:"ssi_id,omitempty"`
+	Detalhe  string    `json:"detalhe,omitempty"`
+	Dados    string    `json:"dados,omitempty"` // JSON livre
+	PrevHash string    `json:"prev_hash,omitempty"`
+	Hash     string    `json:"hash,omitempty"` // SHA-256 do evento + prev_hash
 }
 
 // Versao é um snapshot imutável de uma SSI (RF-030).

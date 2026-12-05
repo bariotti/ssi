@@ -202,7 +202,8 @@
 
   <section data-pane="audit" hidden>
     <div class="card">
-      <h2>Trilha de auditoria</h2>
+      <h2>Trilha de auditoria <span class="mut">(encadeada por hash — imutável)</span></h2>
+      <div class="acoes" style="margin:4px 0 10px"><button class="sm" onclick="verificarAudit()">Verificar integridade</button><span id="audit_integridade" style="margin-left:10px"></span></div>
       <div id="tabela_audit"><p class="mut">Carregando…</p></div>
     </div>
   </section>
@@ -779,6 +780,16 @@ async function decidir(id, acao) {
   catch (e) { flash(e.message, false); }
 }
 
+async function verificarAudit() {
+  const el = $('#audit_integridade');
+  el.innerHTML = '<span class=mut>verificando…</span>';
+  try {
+    const r = await api('GET', '/api/v1/auditoria/verificar');
+    el.innerHTML = r.integra
+      ? '<span class="pill" style="background:#2a6;color:#fff">✓ íntegra</span>'
+      : '<span class="pill" style="background:#a33;color:#fff">✗ adulterada no evento #' + r.evento_adulterado + '</span>';
+  } catch (e) { el.innerHTML = '<span class=mut>' + e.message + '</span>'; }
+}
 async function carregarAudit() {
   try {
     const lista = await api('GET', '/api/v1/auditoria?limite=100');
