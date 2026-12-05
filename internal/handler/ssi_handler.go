@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"ssi/internal/model"
 	"ssi/internal/mt671"
@@ -16,16 +17,26 @@ import (
 )
 
 type Handler struct {
-	svc *service.Service
-	ui  []byte
+	svc      *service.Service
+	ui       []byte
+	mu       sync.Mutex
+	sessoes  map[string]*sessao // token -> sessão
 }
 
-func New(svc *service.Service, ui []byte) *Handler { return &Handler{svc: svc, ui: ui} }
+func New(svc *service.Service, ui []byte) *Handler {
+	return &Handler{svc: svc, ui: ui, sessoes: map[string]*sessao{}}
+}
 
 // Rotas monta o roteador. ServeMux casa o padrão mais longo, então a rota
 // exata importar-mt671 vence a subárvore "/api/v1/ssi/".
-func (h *Handler) Rotas() *http.ServeMux {
+func (h *Handler) Rotas() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/login", h.login)
+	mux.HandleFunc("/api/v1/logout", h.logout)
+	mux.HandleFunc("/api/v1/me", h.me)
+	mux.HandleFunc("/api/v1/usuarios", h.usuariosColecao)
+	mux.HandleFunc("/api/v1/alertas", h.alertasColecao)
+	mux.HandleFunc("/api/v1/alertas/", h.alertasItem)
 	mux.HandleFunc("/api/v1/ssi", h.ssiColecao)
 	mux.HandleFunc("/api/v1/ssi/importar-mt671", h.importarMT671)
 	mux.HandleFunc("/api/v1/mt671/preview", h.mt671Preview)
@@ -44,7 +55,7 @@ func (h *Handler) Rotas() *http.ServeMux {
 	mux.HandleFunc("/api/v1/sancoes/", h.sancoesItem)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("/", h.raiz)
-	return mux
+	return h.comAuth(mux)
 }
 
 func (h *Handler) raiz(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +75,9 @@ func (h *Handler) ssiColecao(w http.ResponseWriter, r *http.Request) {
 		lista, err := h.svc.Consultar(q.Get("bic"), q.Get("moeda"), q.Get("produto"), q.Get("eq3"), q.Get("sem_eq3") == "1", q.Get("todos") == "1")
 		h.resp(w, lista, err, http.StatusOK)
 	case http.MethodPost:
+		if !h.exigePapel(w, r, model.PapelMaker) {
+			return
+		}
 		var payload model.SSI
 		if !h.decode(w, r, &payload) {
 			return
@@ -101,6 +115,9 @@ func (h *Handler) ssiItem(w http.ResponseWriter, r *http.Request) {
 		s, err := h.svc.Obter(id)
 		h.resp(w, s, err, http.StatusOK)
 	case http.MethodPut:
+		if !h.exigePapel(w, r, model.PapelMaker) {
+			return
+		}
 		var payload model.SSI
 		if !h.decode(w, r, &payload) {
 			return
@@ -108,6 +125,9 @@ func (h *Handler) ssiItem(w http.ResponseWriter, r *http.Request) {
 		solic, err := h.svc.SolicitarAlterar(id, payload, ator(r))
 		h.resp(w, map[string]any{"solicitacao_id": solic, "status": "pendente"}, err, http.StatusAccepted)
 	case http.MethodDelete:
+		if !h.exigePapel(w, r, model.PapelMaker) {
+			return
+		}
 		solic, err := h.svc.SolicitarExcluir(id, ator(r))
 		h.resp(w, map[string]any{"solicitacao_id": solic, "status": "pendente"}, err, http.StatusAccepted)
 	default:
@@ -142,6 +162,9 @@ func (h *Handler) solicitacoesItem(w http.ResponseWriter, r *http.Request) {
 		h.erro(w, http.StatusBadRequest, "id inválido")
 		return
 	}
+	if !h.exigePapel(w, r, model.PapelChecker) {
+		return
+	}
 	switch partes[1] {
 	case "aprovar":
 		err = h.svc.Aprovar(id, ator(r))
@@ -162,6 +185,9 @@ func (h *Handler) solicitacoesItem(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) importarMT671(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if !h.exigePapel(w, r, model.PapelOperador) {
 		return
 	}
 	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
@@ -239,6 +265,9 @@ func (h *Handler) mt670Gerar(w http.ResponseWriter, r *http.Request) {
 		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
 		return
 	}
+	if !h.exigePapel(w, r, model.PapelOperador) {
+		return
+	}
 	resto := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/mt670/gerar/"), "/")
 	id, err := strconv.ParseInt(resto, 10, 64)
 	if err != nil {
@@ -256,6 +285,9 @@ func (h *Handler) sancoesColecao(w http.ResponseWriter, r *http.Request) {
 		lista, err := h.svc.ListarSancoes()
 		h.resp(w, lista, err, http.StatusOK)
 	case http.MethodPost:
+		if !h.exigePapel(w, r, model.PapelCompliance) {
+			return
+		}
 		var body struct {
 			BIC    string `json:"bic"`
 			Motivo string `json:"motivo"`
@@ -274,6 +306,9 @@ func (h *Handler) sancoesColecao(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) sancoesItem(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodDelete {
 		h.erro(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if !h.exigePapel(w, r, model.PapelCompliance) {
 		return
 	}
 	bic := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/sancoes/"), "/")
@@ -296,6 +331,9 @@ func (h *Handler) auditoriaVerificar(w http.ResponseWriter, r *http.Request) {
 // ---- helpers ----
 
 func ator(r *http.Request) string {
+	if s := sessaoDe(r); s != nil && s.Login != "" {
+		return s.Login
+	}
 	if u := strings.TrimSpace(r.Header.Get("X-Usuario")); u != "" {
 		return u
 	}

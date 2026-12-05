@@ -116,6 +116,26 @@ CREATE TABLE IF NOT EXISTS bic_bloqueado (
   criado_por TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS alerta (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  em       TEXT NOT NULL,
+  tipo     TEXT NOT NULL,
+  mensagem TEXT NOT NULL,
+  ssi_ref  TEXT NOT NULL DEFAULT '',
+  lido     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_alerta_lido ON alerta(lido, id);
+
+CREATE TABLE IF NOT EXISTS usuario (
+  login      TEXT PRIMARY KEY,
+  nome       TEXT NOT NULL DEFAULT '',
+  senha_hash TEXT NOT NULL DEFAULT '',
+  salt       TEXT NOT NULL DEFAULT '',
+  papeis     TEXT NOT NULL DEFAULT '',
+  ativo      INTEGER NOT NULL DEFAULT 1,
+  criado_em  TEXT NOT NULL
+);
+
 -- Triggers que garantem, no banco, a relação 1:1 entre ID EQ3 e BIC (RN-013):
 -- um EQ3 não pode pertencer a dois BICs e um BIC não pode ter dois EQ3 (defesa
 -- em profundidade além da validação da aplicação; fecha brecha de concorrência).

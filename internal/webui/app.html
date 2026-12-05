@@ -65,8 +65,15 @@
 <header>
   <h1>⚙️ SSI — Standing Settlement Instructions</h1>
   <div class="u">
-    <span class="mut">Usuário</span>
-    <input id="usuario" style="width:140px" placeholder="seu login" />
+    <span id="u_deslogado">
+      <input id="in_login" style="width:100px" placeholder="login" />
+      <input id="in_senha" type="password" style="width:100px" placeholder="senha" onkeydown="if(event.key==='Enter')entrar()" />
+      <button class="sm" onclick="entrar()">Entrar</button>
+    </span>
+    <span id="u_logado" style="display:none">
+      👤 <b id="u_nome"></b> <span class="mut" id="u_papeis"></span>
+      <button class="sm" onclick="sair()">Sair</button>
+    </span>
   </div>
 </header>
 <nav>
@@ -77,7 +84,9 @@
   <button data-tab="mt670">SSI Nostro (MT670)</button>
   <button data-tab="solic">Solicitações</button>
   <button data-tab="sancoes">Sanções</button>
+  <button data-tab="alertas">Alertas <span id="badge_alertas" class="pill" style="display:none;background:#c33;color:#fff;margin-left:4px"></span></button>
   <button data-tab="audit">Auditoria</button>
+  <button data-tab="usuarios" id="nav_usuarios" style="display:none">Usuários</button>
 </nav>
 <main>
   <div id="msg" class="msg"></div>
@@ -207,15 +216,49 @@
       <div id="tabela_audit"><p class="mut">Carregando…</p></div>
     </div>
   </section>
+
+  <section data-pane="alertas" hidden>
+    <div class="card">
+      <h2>Alertas <span class="mut">(MT671 bloqueadas, sanções, operacionais)</span></h2>
+      <div class="acoes" style="margin:4px 0 10px">
+        <label class="prodopt" style="display:inline-flex;gap:4px"><input type="checkbox" id="al_nao_lidos" onchange="carregarAlertas()"> só não lidos</label>
+        <button class="sm" onclick="carregarAlertas()">Atualizar</button>
+      </div>
+      <div id="tabela_alertas"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="usuarios" hidden>
+    <div class="card">
+      <h2>Usuários <span class="mut">(acesso restrito a administradores)</span></h2>
+      <div class="row" style="margin-top:8px">
+        <div><label>Login</label><input id="u_login" placeholder="ex. maria"></div>
+        <div><label>Nome</label><input id="u_nome_in" placeholder="Maria Silva"></div>
+        <div><label>Senha <span class="mut">(vazio = mantém)</span></label><input id="u_senha" type="password" placeholder="senha"></div>
+      </div>
+      <div style="margin-top:8px"><label>Papéis</label>
+        <div id="u_papeis_chk" class="acoes" style="margin-top:4px">
+          <label class="prodopt"><input type="checkbox" value="operador"> operador</label>
+          <label class="prodopt"><input type="checkbox" value="maker"> maker</label>
+          <label class="prodopt"><input type="checkbox" value="checker"> checker</label>
+          <label class="prodopt"><input type="checkbox" value="compliance"> compliance</label>
+          <label class="prodopt"><input type="checkbox" value="admin"> admin</label>
+        </div>
+      </div>
+      <div class="acoes" style="margin-top:10px"><button class="act" style="margin:0" onclick="salvarUsuario()">Salvar usuário</button></div>
+      <div id="tabela_usuarios" style="margin-top:14px"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
 </main>
 
 <div id="modal" class="modalov" hidden onclick="if(event.target===this)fecharModal()"><div class="modalbox"><div id="modal_body"></div></div></div>
 
 <script>
 const $ = s => document.querySelector(s);
-const usuario = () => $('#usuario').value.trim();
-$('#usuario').value = localStorage.getItem('ssi_user') || '';
-$('#usuario').addEventListener('change', () => localStorage.setItem('ssi_user', usuario()));
+let sessao = null;                 // {login, nome, papeis}
+const usuario = () => (sessao && sessao.login) || '';
+const token = () => localStorage.getItem('ssi_token') || '';
+function temPapel(p) { return !!(sessao && sessao.papeis && (sessao.papeis.indexOf(p) >= 0 || sessao.papeis.indexOf('admin') >= 0)); }
 let editId = null;
 
 function flash(txt, ok) {
@@ -223,19 +266,77 @@ function flash(txt, ok) {
   setTimeout(() => { m.className = 'msg'; }, 5000);
 }
 function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function cabecalhos(extra) {
+  const h = extra || {};
+  if (token()) h['Authorization'] = 'Bearer ' + token();
+  return h;
+}
+function tratar401(status) {
+  if (status === 401) { sessao = null; localStorage.removeItem('ssi_token'); mostrarLogin(); }
+}
 async function api(method, url, body) {
-  const opt = { method, headers: { 'X-Usuario': usuario() } };
+  const opt = { method, headers: cabecalhos({}) };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch(url, opt);
   const data = r.status === 204 ? null : await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  if (!r.ok) { tratar401(r.status); throw new Error((data && data.erro) || ('HTTP ' + r.status)); }
   return data;
 }
 async function apiText(method, url, texto) {
-  const r = await fetch(url, { method, headers: { 'X-Usuario': usuario(), 'Content-Type': 'text/plain' }, body: texto });
+  const r = await fetch(url, { method, headers: cabecalhos({ 'Content-Type': 'text/plain' }), body: texto });
   const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  if (!r.ok) { tratar401(r.status); throw new Error((data && data.erro) || ('HTTP ' + r.status)); }
   return data;
+}
+
+// ---- Autenticação / sessão ----
+async function entrar() {
+  const login = $('#in_login').value.trim(), senha = $('#in_senha').value;
+  if (!login) { flash('Informe o login.', false); return; }
+  try {
+    const r = await fetch('/api/v1/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, senha }) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.token) throw new Error((d && d.erro) || 'falha no login');
+    localStorage.setItem('ssi_token', d.token);
+    sessao = { login: d.login, nome: d.nome, papeis: d.papeis || [] };
+    $('#in_senha').value = '';
+    aposLogin();
+  } catch (e) { flash(e.message, false); }
+}
+async function sair() {
+  try { await api('POST', '/api/v1/logout'); } catch (e) { /* ignore */ }
+  sessao = null; localStorage.removeItem('ssi_token');
+  mostrarLogin();
+}
+function mostrarLogin() {
+  $('#u_deslogado').style.display = '';
+  $('#u_logado').style.display = 'none';
+  $('#nav_usuarios').style.display = 'none';
+  document.querySelector('nav').style.display = 'none';
+  document.querySelector('main').style.display = 'none';
+  clearInterval(window._alertaTimer);
+}
+let _refDataLoaded = false;
+function aposLogin() {
+  $('#u_deslogado').style.display = 'none';
+  $('#u_logado').style.display = '';
+  $('#u_nome').textContent = sessao.nome || sessao.login;
+  $('#u_papeis').textContent = (sessao.papeis || []).join(', ');
+  $('#nav_usuarios').style.display = temPapel('admin') ? '' : 'none';
+  document.querySelector('nav').style.display = '';
+  document.querySelector('main').style.display = '';
+  if (!_refDataLoaded) { _refDataLoaded = true; carregarProdutos(); carregarMoedas(); }
+  atualizarBadgeAlertas();
+  clearInterval(window._alertaTimer);
+  window._alertaTimer = setInterval(atualizarBadgeAlertas, 30000);
+}
+async function bootAuth() {
+  if (!token()) { mostrarLogin(); return; }
+  try {
+    const me = await api('GET', '/api/v1/me');
+    sessao = { login: me.login, nome: me.login, papeis: me.papeis || [] };
+    aposLogin();
+  } catch (e) { mostrarLogin(); }
 }
 
 async function carregarProdutos() {
@@ -298,7 +399,6 @@ function aplicarRegrasProdutos() {
     : '<span class=mut>Nada marcado → ANYY (todos os mercados)</span>';
   atualizarChave();
 }
-carregarProdutos();
 
 // Preferência (:22F::PREF) + crítica de chave forte (slots ocupados).
 let prefsDominio = [{ codigo: 'PREF', rotulo: 'Preferencial' }, { codigo: 'ALT1', rotulo: '1ª alternativa' }, { codigo: 'ALT2', rotulo: '2ª alternativa' }];
@@ -344,7 +444,6 @@ async function carregarMoedas() {
     $('#f_moeda').insertAdjacentHTML('beforeend', ms.map(opt).join(''));
   } catch (e) { /* mantém selects com placeholder se a API não responder */ }
 }
-carregarMoedas();
 
 // Personas (campo :95a): banqueiro + até 2 intermediários + beneficiário, cada um 95P/95Q/95R.
 function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
@@ -445,6 +544,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'sancoes') carregarSancoes();
   if (b.dataset.tab === 'solic') carregarSolic();
   if (b.dataset.tab === 'audit') carregarAudit();
+  if (b.dataset.tab === 'alertas') carregarAlertas();
+  if (b.dataset.tab === 'usuarios') carregarUsuarios();
 });
 
 function personaLabel(p) {
@@ -799,6 +900,70 @@ async function carregarAudit() {
         <td>${e.ator}</td><td><code>${e.acao}</code></td><td>${e.detalhe || ''}</td></tr>`).join('')}</tbody></table>`;
   } catch (e) { flash(e.message, false); }
 }
+
+// ---- Alertas ----
+async function atualizarBadgeAlertas() {
+  try {
+    const r = await api('GET', '/api/v1/alertas?contar=1');
+    const n = (r && r.nao_lidos) || 0;
+    const b = $('#badge_alertas');
+    if (n > 0) { b.textContent = n; b.style.display = ''; } else { b.style.display = 'none'; }
+  } catch (e) { /* silencioso */ }
+}
+async function carregarAlertas() {
+  const soNaoLidos = $('#al_nao_lidos').checked;
+  try {
+    const lista = await api('GET', '/api/v1/alertas' + (soNaoLidos ? '?nao_lidos=1' : ''));
+    if (!lista || !lista.length) { $('#tabela_alertas').innerHTML = '<p class=mut>Nenhum alerta.</p>'; return; }
+    $('#tabela_alertas').innerHTML = `<table><thead><tr><th>Quando</th><th>Tipo</th><th>Mensagem</th><th>SSI</th><th></th></tr></thead>
+      <tbody>${lista.map(a => `<tr style="${a.lido ? 'opacity:.55' : ''}">
+        <td class=mut>${new Date(a.em).toLocaleString('pt-BR')}</td>
+        <td><span class="pill">${escHtml(a.tipo)}</span></td>
+        <td>${escHtml(a.mensagem || '')}</td>
+        <td class=mut>${escHtml(a.ssi_ref || '—')}</td>
+        <td>${a.lido ? '<span class=mut>lido</span>' : `<button class="sm" onclick="marcarLido(${a.id})">marcar lido</button>`}</td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function marcarLido(id) {
+  try { await api('POST', '/api/v1/alertas/' + id + '/lido'); carregarAlertas(); atualizarBadgeAlertas(); }
+  catch (e) { flash(e.message, false); }
+}
+
+// ---- Usuários (admin) ----
+async function carregarUsuarios() {
+  try {
+    const lista = await api('GET', '/api/v1/usuarios');
+    if (!lista || !lista.length) { $('#tabela_usuarios').innerHTML = '<p class=mut>Nenhum usuário.</p>'; return; }
+    $('#tabela_usuarios').innerHTML = `<table><thead><tr><th>Login</th><th>Nome</th><th>Papéis</th><th>Ativo</th><th></th></tr></thead>
+      <tbody>${lista.map(u => `<tr>
+        <td><b>${escHtml(u.login)}</b></td><td>${escHtml(u.nome || '')}</td>
+        <td>${(u.papeis || []).map(p => `<span class=pill>${escHtml(p)}</span>`).join(' ')}</td>
+        <td>${u.ativo ? '<span class="pill" style="background:#2a6;color:#fff">sim</span>' : '<span class="pill">não</span>'}</td>
+        <td><button class="sm" onclick='editarUsuario(${JSON.stringify(u)})'>editar</button></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+function editarUsuario(u) {
+  $('#u_login').value = u.login; $('#u_nome_in').value = u.nome || ''; $('#u_senha').value = '';
+  document.querySelectorAll('#u_papeis_chk input').forEach(c => { c.checked = (u.papeis || []).indexOf(c.value) >= 0; });
+  window.scrollTo(0, 0);
+}
+async function salvarUsuario() {
+  const login = $('#u_login').value.trim();
+  if (!login) { flash('Informe o login.', false); return; }
+  const papeis = Array.from(document.querySelectorAll('#u_papeis_chk input:checked')).map(c => c.value);
+  const body = { login, nome: $('#u_nome_in').value.trim(), senha: $('#u_senha').value, papeis, ativo: true };
+  try {
+    await api('POST', '/api/v1/usuarios', body);
+    flash('Usuário salvo.', true);
+    $('#u_login').value = ''; $('#u_nome_in').value = ''; $('#u_senha').value = '';
+    document.querySelectorAll('#u_papeis_chk input').forEach(c => c.checked = false);
+    carregarUsuarios();
+  } catch (e) { flash(e.message, false); }
+}
+
+bootAuth();
 </script>
 </body>
 </html>

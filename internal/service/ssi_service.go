@@ -379,15 +379,17 @@ func (s *Service) aplicarMT671(ref string, ssis []model.SSI, ator string, msgID 
 			return out, err
 		} else if nostro {
 			bloqueadas++
-			s.audit(ator, "mt671.bloqueada.nostro", nil,
-				fmt.Sprintf("MT671 (ref %s) tentou alterar SSI NOSTRO %s/%s/%s/%s — item rejeitado",
-					ref, chk.BIC, chk.Moeda, strings.Join(chk.Produtos, ","), chk.Preferencia), in)
+			det := fmt.Sprintf("MT671 (ref %s) tentou alterar SSI NOSTRO %s/%s/%s/%s — item rejeitado",
+				ref, chk.BIC, chk.Moeda, strings.Join(chk.Produtos, ","), chk.Preferencia)
+			s.audit(ator, "mt671.bloqueada.nostro", nil, det, in)
+			s.alerta("mt671.nostro", det, ref)
 			continue
 		}
 		// Triagem de sanções: SSI com BIC restrito não é aplicada; alerta a mesa.
 		if err := s.triagemSancao(chk); err != nil {
 			sancionadas++
 			s.audit(ator, "mt671.bloqueada.sancao", nil, err.Error()+" (ref "+ref+")", in)
+			s.alerta("sancao", err.Error()+" — MT671 ref "+ref+" rejeitada", ref)
 			continue
 		}
 		in.Tipo = model.SSIVostro // toda SSI recebida por MT671 é VOSTRO (contraparte)
