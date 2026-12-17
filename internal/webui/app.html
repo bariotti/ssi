@@ -59,29 +59,56 @@
   .kv { display:grid; grid-template-columns:150px 1fr; gap:5px 10px; font-size:13px; }
   .kv .k { color:var(--mut); }
   .acoes { display:flex; gap:4px; flex-wrap:wrap; }
+  .painelgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  .pcard { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:14px 16px; cursor:pointer; }
+  .pcard:hover { border-color:var(--acc); }
+  .pcard .n { font-size:28px; font-weight:700; }
+  .pcard .r { color:var(--mut); font-size:13px; margin-top:2px; }
+  .pcard.alerta .n { color:#e55; }
+  .diffrow td { vertical-align:top; }
+  .diff-old { color:#e77; text-decoration:line-through; }
+  .diff-new { color:#6c6; }
 </style>
 </head>
 <body>
 <header>
   <h1>⚙️ SSI — Standing Settlement Instructions</h1>
   <div class="u">
-    <span class="mut">Usuário</span>
-    <input id="usuario" style="width:140px" placeholder="seu login" />
+    <span id="u_deslogado">
+      <input id="in_login" style="width:100px" placeholder="login" />
+      <input id="in_senha" type="password" style="width:100px" placeholder="senha" onkeydown="if(event.key==='Enter')entrar()" />
+      <button class="sm" onclick="entrar()">Entrar</button>
+    </span>
+    <span id="u_logado" style="display:none">
+      👤 <b id="u_nome"></b> <span class="mut" id="u_papeis"></span>
+      <button class="sm" onclick="sair()">Sair</button>
+    </span>
   </div>
 </header>
 <nav>
-  <button data-tab="consulta" class="on">Consulta</button>
+  <button data-tab="painel" class="on">Painel</button>
+  <button data-tab="consulta">Consulta</button>
   <button data-tab="nova">Nova solicitação</button>
   <button data-tab="importar">Importar MT671</button>
   <button data-tab="eq3">Pendências EQ3</button>
   <button data-tab="mt670">SSI Nostro (MT670)</button>
   <button data-tab="solic">Solicitações</button>
+  <button data-tab="sancoes">Sanções</button>
+  <button data-tab="alertas">Alertas <span id="badge_alertas" class="pill" style="display:none;background:#c33;color:#fff;margin-left:4px"></span></button>
   <button data-tab="audit">Auditoria</button>
+  <button data-tab="usuarios" id="nav_usuarios" style="display:none">Usuários</button>
 </nav>
 <main>
   <div id="msg" class="msg"></div>
 
-  <section data-pane="consulta">
+  <section data-pane="painel">
+    <div class="card">
+      <h2>Painel <span class="mut">(visão geral da carteira)</span></h2>
+      <div id="painel_cards" class="painelgrid" style="margin-top:12px"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="consulta" hidden>
     <div class="card">
       <div class="row">
         <div><label>BIC <span class="mut">(opcional)</span></label><input id="q_bic" placeholder="DEUTDEFF"></div>
@@ -89,7 +116,14 @@
         <div><label>Moeda <span class="mut">(ISO 4217)</span></label><select id="q_moeda"><option value="">— todas —</option></select></div>
         <div><label>Produto <span class="mut">(:22F:)</span></label><select id="q_produto"><option value="">— todos —</option></select></div>
       </div>
-      <button class="act" onclick="buscar()">Consultar</button>
+      <div style="margin-top:8px"><label class="prodopt" style="display:inline-flex;gap:6px;align-items:center">
+        <input type="checkbox" id="q_todos" onchange="buscar()"> incluir inativas <span class="mut">(SSIs canceladas)</span>
+      </label></div>
+      <div class="acoes" style="margin-top:8px">
+        <button class="act" style="margin:0" onclick="buscar()">Consultar</button>
+        <button class="sm" onclick="exportar('csv')">Exportar CSV</button>
+        <button class="sm" onclick="exportar('json')">Exportar JSON</button>
+      </div>
     </div>
     <div class="card"><div id="tabela_consulta"><p class="mut">Clique em <b>Consultar</b> para ver todas as SSIs, ou filtre por BIC, moeda e/ou produto.</p></div></div>
   </section>
@@ -187,10 +221,60 @@
     </div>
   </section>
 
+  <section data-pane="sancoes" hidden>
+    <div class="card">
+      <h2>Triagem de sanções / embargo <span class="mut">(BICs restritos — SSIs que os envolvam não são aplicadas)</span></h2>
+      <div class="row" style="margin-top:8px">
+        <div><label>BIC a bloquear</label><input id="s_bic" placeholder="ex. BANKRUXX"></div>
+        <div><label>Motivo <span class="mut">(opcional)</span></label><input id="s_motivo" placeholder="ex. OFAC SDN"></div>
+      </div>
+      <div class="acoes" style="margin-top:10px"><button class="act" style="margin:0" onclick="bloquearBIC()">Bloquear BIC</button></div>
+      <div id="tabela_sancoes" style="margin-top:14px"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
   <section data-pane="audit" hidden>
     <div class="card">
-      <h2>Trilha de auditoria</h2>
+      <h2>Trilha de auditoria <span class="mut">(encadeada por hash — imutável)</span></h2>
+      <div class="acoes" style="margin:4px 0 10px"><button class="sm" onclick="verificarAudit()">Verificar integridade</button><span id="audit_integridade" style="margin-left:10px"></span></div>
       <div id="tabela_audit"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="alertas" hidden>
+    <div class="card">
+      <h2>Alertas <span class="mut">(MT671 bloqueadas, sanções, operacionais)</span></h2>
+      <div class="acoes" style="margin:4px 0 10px">
+        <label class="prodopt" style="display:inline-flex;gap:4px"><input type="checkbox" id="al_nao_lidos" onchange="carregarAlertas()"> só não lidos</label>
+        <button class="sm" onclick="carregarAlertas()">Atualizar</button>
+      </div>
+      <div id="tabela_alertas"><p class="mut">Carregando…</p></div>
+    </div>
+  </section>
+
+  <section data-pane="usuarios" hidden>
+    <div class="card">
+      <h2>Usuários <span class="mut">(acesso restrito a administradores)</span></h2>
+      <div class="row" style="margin-top:8px">
+        <div><label>Login</label><input id="u_login" placeholder="ex. maria"></div>
+        <div><label>Nome</label><input id="u_nome_in" placeholder="Maria Silva"></div>
+        <div><label>Senha <span class="mut">(vazio = mantém)</span></label><input id="u_senha" type="password" placeholder="senha"></div>
+      </div>
+      <div style="margin-top:8px"><label>Papéis</label>
+        <div id="u_papeis_chk" class="acoes" style="margin-top:4px">
+          <label class="prodopt"><input type="checkbox" value="operador"> operador</label>
+          <label class="prodopt"><input type="checkbox" value="maker"> maker</label>
+          <label class="prodopt"><input type="checkbox" value="checker"> checker</label>
+          <label class="prodopt"><input type="checkbox" value="compliance"> compliance</label>
+          <label class="prodopt"><input type="checkbox" value="admin"> admin</label>
+        </div>
+      </div>
+      <div class="acoes" style="margin-top:10px"><button class="act" style="margin:0" onclick="salvarUsuario()">Salvar usuário</button></div>
+      <div id="tabela_usuarios" style="margin-top:14px"><p class="mut">Carregando…</p></div>
+    </div>
+    <div class="card">
+      <h2>Backup do banco <span class="mut">(snapshot consistente via VACUUM INTO)</span></h2>
+      <div class="acoes" style="margin-top:8px"><button class="sm" onclick="gerarBackup()">Gerar backup agora</button><span id="backup_res" style="margin-left:10px"></span></div>
     </div>
   </section>
 </main>
@@ -199,9 +283,10 @@
 
 <script>
 const $ = s => document.querySelector(s);
-const usuario = () => $('#usuario').value.trim();
-$('#usuario').value = localStorage.getItem('ssi_user') || '';
-$('#usuario').addEventListener('change', () => localStorage.setItem('ssi_user', usuario()));
+let sessao = null;                 // {login, nome, papeis}
+const usuario = () => (sessao && sessao.login) || '';
+const token = () => localStorage.getItem('ssi_token') || '';
+function temPapel(p) { return !!(sessao && sessao.papeis && (sessao.papeis.indexOf(p) >= 0 || sessao.papeis.indexOf('admin') >= 0)); }
 let editId = null;
 
 function flash(txt, ok) {
@@ -209,19 +294,78 @@ function flash(txt, ok) {
   setTimeout(() => { m.className = 'msg'; }, 5000);
 }
 function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function cabecalhos(extra) {
+  const h = extra || {};
+  if (token()) h['Authorization'] = 'Bearer ' + token();
+  return h;
+}
+function tratar401(status) {
+  if (status === 401) { sessao = null; localStorage.removeItem('ssi_token'); mostrarLogin(); }
+}
 async function api(method, url, body) {
-  const opt = { method, headers: { 'X-Usuario': usuario() } };
+  const opt = { method, headers: cabecalhos({}) };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch(url, opt);
   const data = r.status === 204 ? null : await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  if (!r.ok) { tratar401(r.status); throw new Error((data && data.erro) || ('HTTP ' + r.status)); }
   return data;
 }
 async function apiText(method, url, texto) {
-  const r = await fetch(url, { method, headers: { 'X-Usuario': usuario(), 'Content-Type': 'text/plain' }, body: texto });
+  const r = await fetch(url, { method, headers: cabecalhos({ 'Content-Type': 'text/plain' }), body: texto });
   const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((data && data.erro) || ('HTTP ' + r.status));
+  if (!r.ok) { tratar401(r.status); throw new Error((data && data.erro) || ('HTTP ' + r.status)); }
   return data;
+}
+
+// ---- Autenticação / sessão ----
+async function entrar() {
+  const login = $('#in_login').value.trim(), senha = $('#in_senha').value;
+  if (!login) { flash('Informe o login.', false); return; }
+  try {
+    const r = await fetch('/api/v1/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, senha }) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.token) throw new Error((d && d.erro) || 'falha no login');
+    localStorage.setItem('ssi_token', d.token);
+    sessao = { login: d.login, nome: d.nome, papeis: d.papeis || [] };
+    $('#in_senha').value = '';
+    aposLogin();
+  } catch (e) { flash(e.message, false); }
+}
+async function sair() {
+  try { await api('POST', '/api/v1/logout'); } catch (e) { /* ignore */ }
+  sessao = null; localStorage.removeItem('ssi_token');
+  mostrarLogin();
+}
+function mostrarLogin() {
+  $('#u_deslogado').style.display = '';
+  $('#u_logado').style.display = 'none';
+  $('#nav_usuarios').style.display = 'none';
+  document.querySelector('nav').style.display = 'none';
+  document.querySelector('main').style.display = 'none';
+  clearInterval(window._alertaTimer);
+}
+let _refDataLoaded = false;
+function aposLogin() {
+  $('#u_deslogado').style.display = 'none';
+  $('#u_logado').style.display = '';
+  $('#u_nome').textContent = sessao.nome || sessao.login;
+  $('#u_papeis').textContent = (sessao.papeis || []).join(', ');
+  $('#nav_usuarios').style.display = temPapel('admin') ? '' : 'none';
+  document.querySelector('nav').style.display = '';
+  document.querySelector('main').style.display = '';
+  if (!_refDataLoaded) { _refDataLoaded = true; carregarProdutos(); carregarMoedas(); }
+  carregarPainel();
+  atualizarBadgeAlertas();
+  clearInterval(window._alertaTimer);
+  window._alertaTimer = setInterval(atualizarBadgeAlertas, 30000);
+}
+async function bootAuth() {
+  if (!token()) { mostrarLogin(); return; }
+  try {
+    const me = await api('GET', '/api/v1/me');
+    sessao = { login: me.login, nome: me.login, papeis: me.papeis || [] };
+    aposLogin();
+  } catch (e) { mostrarLogin(); }
 }
 
 async function carregarProdutos() {
@@ -284,7 +428,6 @@ function aplicarRegrasProdutos() {
     : '<span class=mut>Nada marcado → ANYY (todos os mercados)</span>';
   atualizarChave();
 }
-carregarProdutos();
 
 // Preferência (:22F::PREF) + crítica de chave forte (slots ocupados).
 let prefsDominio = [{ codigo: 'PREF', rotulo: 'Preferencial' }, { codigo: 'ALT1', rotulo: '1ª alternativa' }, { codigo: 'ALT2', rotulo: '2ª alternativa' }];
@@ -330,17 +473,17 @@ async function carregarMoedas() {
     $('#f_moeda').insertAdjacentHTML('beforeend', ms.map(opt).join(''));
   } catch (e) { /* mantém selects com placeholder se a API não responder */ }
 }
-carregarMoedas();
 
 // Personas (campo :95a): banqueiro + até 2 intermediários + beneficiário, cada um 95P/95Q/95R.
 function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;'); }
 function contatoVazio() { return { area: '', pessoa: '', email: '', telefone: '' }; }
-function novaPersona() { return { tipo: '95P', bic: '', nome: ['', '', '', ''], esquema: '', codigo: '', conta: '', contato: contatoVazio() }; }
+function novaPersona() { return { tipo: '95P', bic: '', nome: ['', '', '', ''], esquema: '', codigo: '', tipo_id: '', pais: '', conta: '', contato: contatoVazio() }; }
 function personaFromSSI(p) {
   p = p || {}; const n = p.nome || [], c = p.contato || {};
-  return { tipo: p.tipo || '95P', bic: p.bic || '', nome: [n[0] || '', n[1] || '', n[2] || '', n[3] || ''], esquema: p.esquema || '', codigo: p.codigo || '', conta: p.conta || '',
+  return { tipo: p.tipo || '95P', bic: p.bic || '', nome: [n[0] || '', n[1] || '', n[2] || '', n[3] || ''], esquema: p.esquema || '', codigo: p.codigo || '', tipo_id: p.tipo_id || '', pais: p.pais || '', conta: p.conta || '',
     contato: { area: c.area || '', pessoa: c.pessoa || '', email: c.email || '', telefone: c.telefone || '' } };
 }
+const tiposID95S = ['ARNU', 'CCPT', 'CHTY', 'CORP', 'DRLC', 'EMPL', 'FIIN', 'TXID'];
 let banqueiro = novaPersona();
 let beneficiario = novaPersona();
 let intermediarios = [];
@@ -359,6 +502,7 @@ function personaPayload(p) {
   if (p.tipo === '95P') o.bic = (p.bic || '').trim();
   else if (p.tipo === '95Q') o.nome = (p.nome || []).map(s => (s || '').trim()).filter(Boolean);
   else if (p.tipo === '95R') { o.esquema = (p.esquema || '').trim(); o.codigo = (p.codigo || '').trim(); }
+  else if (p.tipo === '95S') { o.tipo_id = (p.tipo_id || '').trim(); o.pais = (p.pais || '').trim(); o.codigo = (p.codigo || '').trim(); }
   const ct = p.contato || {};
   const contato = { area: (ct.area || '').trim(), pessoa: (ct.pessoa || '').trim(), email: (ct.email || '').trim(), telefone: (ct.telefone || '').trim() };
   if (contato.area || contato.pessoa || contato.email || contato.telefone) o.contato = contato;
@@ -370,6 +514,7 @@ function personaHTML(id, p) {
       <option value="95P"${p.tipo === '95P' ? ' selected' : ''}>95P — BIC</option>
       <option value="95Q"${p.tipo === '95Q' ? ' selected' : ''}>95Q — Nome e endereço</option>
       <option value="95R"${p.tipo === '95R' ? ' selected' : ''}>95R — Clearing / ABA</option>
+      <option value="95S"${p.tipo === '95S' ? ' selected' : ''}>95S — ID alternativo</option>
     </select>`;
   let campos = '';
   if (p.tipo === '95P') {
@@ -378,11 +523,19 @@ function personaHTML(id, p) {
   } else if (p.tipo === '95Q') {
     campos = `<label>Nome e endereço <span class=mut>(até 4 linhas de 35)</span></label>` +
       [0, 1, 2, 3].map(i => `<input maxlength="35" placeholder="linha ${i + 1}" value="${escAttr(p.nome[i] || '')}" oninput="setPersonaNome('${id}',${i},this.value)" style="margin-bottom:4px">`).join('');
-  } else {
+  } else if (p.tipo === '95R') {
     campos = `<div class="row">
       <div><label>Clearing / scheme <span class=mut>(≤8)</span></label><input maxlength="8" placeholder="ex. USABA" value="${escAttr(p.esquema)}" oninput="setPersona('${id}','esquema',this.value)"></div>
       <div><label>Código <span class=mut>(≤34, ex. ABA)</span></label><input maxlength="34" value="${escAttr(p.codigo)}" oninput="setPersona('${id}','codigo',this.value)"></div>
     </div>`;
+  } else {
+    const opts = ['<option value="">— tipo —</option>'].concat(tiposID95S.map(t => `<option value="${t}"${p.tipo_id === t ? ' selected' : ''}>${t}</option>`)).join('');
+    campos = `<div class="row">
+      <div><label>Tipo de ID</label><select onchange="setPersona('${id}','tipo_id',this.value)">${opts}</select></div>
+      <div><label>País <span class=mut>(2 letras, ISO 3166)</span></label><input maxlength="2" placeholder="BR" value="${escAttr(p.pais)}" oninput="setPersona('${id}','pais',this.value)"></div>
+    </div>
+    <label>ID alternativo <span class=mut>(≤30)</span></label>
+    <input maxlength="30" value="${escAttr(p.codigo)}" oninput="setPersona('${id}','codigo',this.value)">`;
   }
   const conta = `<label>Conta <span class=mut>(:97A, ≤35, opcional)</span></label>
     <input maxlength="35" value="${escAttr(p.conta)}" oninput="setPersona('${id}','conta',this.value)">`;
@@ -428,14 +581,20 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('section[data-pane]').forEach(s => s.hidden = s.dataset.pane !== b.dataset.tab);
   if (b.dataset.tab === 'eq3') carregarPendenciasEQ3();
   if (b.dataset.tab === 'mt670') carregarPendenciasMT670();
+  if (b.dataset.tab === 'sancoes') carregarSancoes();
   if (b.dataset.tab === 'solic') carregarSolic();
   if (b.dataset.tab === 'audit') carregarAudit();
+  if (b.dataset.tab === 'alertas') carregarAlertas();
+  if (b.dataset.tab === 'usuarios') carregarUsuarios();
+  if (b.dataset.tab === 'painel') carregarPainel();
 });
+function irParaAba(tab) { const b = document.querySelector('nav button[data-tab=' + tab + ']'); if (b) b.click(); }
 
 function personaLabel(p) {
   if (!p) return '';
   if (p.tipo === '95Q') return (p.nome && p.nome[0]) ? p.nome[0] : '';
   if (p.tipo === '95R') return [p.esquema, p.codigo].filter(Boolean).join(' ');
+  if (p.tipo === '95S') return [p.tipo_id, p.pais, p.codigo].filter(Boolean).join(' ');
   return p.bic || '';
 }
 function descPersona(p) {
@@ -444,6 +603,7 @@ function descPersona(p) {
   if (p.tipo === '95P') d = 'BIC ' + (p.bic || '');
   else if (p.tipo === '95Q') d = (p.nome || []).filter(Boolean).join(' / ');
   else if (p.tipo === '95R') d = 'clearing ' + (p.esquema || '') + ' · código ' + (p.codigo || '');
+  else if (p.tipo === '95S') d = 'ID alt' + (p.tipo_id ? ' ' + p.tipo_id : '') + (p.pais ? ' (' + p.pais + ')' : '') + ' · ' + (p.codigo || '');
   if (p.conta) d += ' · conta ' + p.conta;
   let html = `<span class=pill>${p.tipo}</span> ${d || '<span class=mut>—</span>'}`;
   const c = p.contato || {};
@@ -467,9 +627,17 @@ function cadeia(s) {
   return elos.join(' → ') || '<span class=mut>—</span>';
 }
 
+function badgeVigencia(s) {
+  const hoje = new Date().toISOString().slice(0, 10);
+  if (s.status === 'inativa') return ' <span class="pill" style="background:#555;color:#fff">inativa</span>';
+  if (s.vigente_de && s.vigente_de > hoje) return ' <span class="pill" style="background:#36c;color:#fff">futura</span>';
+  if (s.vigente_ate && s.vigente_ate < hoje) return ' <span class="pill" style="background:#a33;color:#fff">expirada</span>';
+  return '';
+}
 async function buscar() {
   const p = new URLSearchParams();
   ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  if ($('#q_todos').checked) p.set('todos', '1');
   try {
     const lista = await api('GET', '/api/v1/ssi?' + p.toString());
     if (!lista || !lista.length) { $('#tabela_consulta').innerHTML = '<p class=mut>Nenhuma SSI encontrada.</p>'; return; }
@@ -478,10 +646,11 @@ async function buscar() {
       <th>BIC</th><th>Tipo</th><th>ID EQ3</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Cadeia de liquidação</th><th>Vigência</th><th>Origem</th><th></th></tr></thead>
       <tbody>${lista.map(s => `<tr>
         <td><b>${s.bic}</b></td><td>${tipoBadge(s)}</td><td>${s.eq3 || '<span class=mut>—</span>'}</td><td>${s.moeda}</td><td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td><td><span class="pill">${s.preferencia || 'PREF'}</span></td>
-        <td>${cadeia(s)}</td><td>${s.vigente_de || '<span class=mut>—</span>'}</td>
+        <td>${cadeia(s)}</td><td>${s.vigente_de || '<span class=mut>—</span>'}${badgeVigencia(s)}</td>
         <td><span class="badge b-${s.origem}">${s.origem}</span></td>
         <td><div class="acoes">
           <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
+          <button class="sm" onclick="verVersoes(${s.id})">versões</button>
           <button class="sm" onclick="carregarParaEdicao(${s.id})">editar</button>
           <button class="sm no" onclick="excluir(${s.id})">excluir</button>
         </div></td></tr>`).join('')}</tbody></table>`;
@@ -519,6 +688,7 @@ async function abrirDetalhes(id) {
         : '<p class="mut" style="margin-top:14px">Sem mensagem original (cadastro manual).</p>'}
       <div class="acoes" style="margin-top:14px">
         <button class="sm" onclick="fecharModal();carregarParaEdicao(${s.id})">Editar</button>
+        ${s.tipo === 'NOSTRO' ? `<button class="sm" onclick="gerarMT670(${s.id},'reconfirmar')">Reconfirmar MT670</button>` : ''}
         <button class="sm no" onclick="fecharModal();excluir(${s.id})">Excluir</button>
       </div>`;
     $('#modal').hidden = false;
@@ -564,6 +734,39 @@ async function atribuirEQ3(id) {
   } catch (e) { flash(e.message, false); }
 }
 
+// ---- Triagem de sanções (denylist de BICs) ----
+async function carregarSancoes() {
+  try {
+    const lista = await api('GET', '/api/v1/sancoes');
+    const box = $('#tabela_sancoes');
+    if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhum BIC em restrição.</p>'; return; }
+    box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} BIC(s) em restrição.</p>
+      <table><thead><tr><th>BIC</th><th>Motivo</th><th>Desde</th><th>Por</th><th></th></tr></thead>
+      <tbody>${lista.map(s => `<tr>
+        <td><b>${escHtml(s.bic)}</b></td><td>${escHtml(s.motivo || '') || '<span class=mut>—</span>'}</td>
+        <td>${s.criado_em ? new Date(s.criado_em).toLocaleString('pt-BR') : '—'}</td><td>${escHtml(s.criado_por || '—')}</td>
+        <td><button class="sm no" onclick="desbloquearBIC('${escAttr(s.bic)}')">liberar</button></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function bloquearBIC() {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  const bic = ($('#s_bic').value || '').trim();
+  if (!bic) return flash('Informe o BIC.', false);
+  try {
+    await api('POST', '/api/v1/sancoes', { bic, motivo: ($('#s_motivo').value || '').trim() });
+    flash('BIC ' + bic.toUpperCase() + ' bloqueado.', true);
+    $('#s_bic').value = ''; $('#s_motivo').value = '';
+    carregarSancoes();
+  } catch (e) { flash(e.message, false); }
+}
+async function desbloquearBIC(bic) {
+  if (!usuario()) return flash('Informe o usuário no topo.', false);
+  if (!confirm('Liberar o BIC ' + bic + ' da lista de restrição?')) return;
+  try { await api('DELETE', '/api/v1/sancoes/' + encodeURIComponent(bic)); flash('BIC liberado.', true); carregarSancoes(); }
+  catch (e) { flash(e.message, false); }
+}
+
 // ---- SSI Nostro: notificação ao mercado via MT670 (usuário único + auditoria) ----
 async function carregarPendenciasMT670() {
   try {
@@ -572,24 +775,28 @@ async function carregarPendenciasMT670() {
     $('#mt670_saida').innerHTML = '';
     if (!lista || !lista.length) { box.innerHTML = '<p class=mut>Nenhuma SSI NOSTRO aguardando MT670. 🎉</p>'; return; }
     box.innerHTML = `<p class="mut" style="margin:0 0 8px">${lista.length} SSI(s) NOSTRO nova(s)/alterada(s). Gerar a MT670 notifica o mercado (a SWIFT a converte em MT671) e arquiva a mensagem na SSI.</p>
-      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Atualizada</th><th></th></tr></thead>
+      <table><thead><tr><th>#</th><th>BIC</th><th>Moeda</th><th>Produto(s)</th><th>Pref</th><th>Status</th><th>Atualizada</th><th></th></tr></thead>
       <tbody>${lista.map(s => `<tr>
         <td>${s.id}</td><td><b>${s.bic}</b></td><td>${s.moeda}</td>
         <td>${(s.produtos || []).map(p => `<span class=pill>${p}</span>`).join(' ')}</td>
         <td><span class=pill>${s.preferencia || 'PREF'}</span></td>
+        <td>${s.status === 'inativa' ? '<span class="pill" style="background:#a33;color:#fff">inativa</span>' : '<span class=pill>ativa</span>'}</td>
         <td>${s.atualizado_em ? new Date(s.atualizado_em).toLocaleString('pt-BR') : '—'}</td>
         <td><div class="acoes">
           <button class="sm" onclick="abrirDetalhes(${s.id})">detalhes</button>
-          <button class="act" style="margin:0" onclick="gerarMT670(${s.id})">Enviar MT670</button>
+          ${s.status === 'inativa'
+            ? `<button class="act no" style="margin:0" onclick="gerarMT670(${s.id},'cancelar')">Cancelar no mercado</button>`
+            : `<button class="act" style="margin:0" onclick="gerarMT670(${s.id})">Enviar MT670</button>`}
         </div></td>
       </tr>`).join('')}</tbody></table>`;
   } catch (e) { flash(e.message, false); }
 }
-async function gerarMT670(id) {
+async function gerarMT670(id, acao) {
   if (!usuario()) return flash('Informe o usuário no topo.', false);
-  if (!confirm('Gerar e enviar a MT670 da SSI NOSTRO #' + id + ' ao mercado?')) return;
+  const rotulo = acao === 'cancelar' ? 'MT670 de CANCELAMENTO' : acao === 'reconfirmar' ? 'MT670 de RECONFIRMAÇÃO' : 'MT670';
+  if (!confirm('Gerar e enviar ' + rotulo + ' da SSI NOSTRO #' + id + ' ao mercado?')) return;
   try {
-    const msg = await api('POST', '/api/v1/mt670/gerar/' + id);
+    const msg = await api('POST', '/api/v1/mt670/gerar/' + id + (acao ? '?acao=' + acao : ''));
     flash('MT670 gerada para a SSI #' + id + ' (ref ' + (msg.ref_mensagem || '') + ').', true);
     $('#mt670_saida').innerHTML = `<h2 style="margin:4px 0 6px">MT670 gerada — SSI #${id} <span class="mut">(ref ${escHtml(msg.ref_mensagem || '')})</span></h2>
       <pre class="msg671">${escHtml(msg.conteudo || '')}</pre>
@@ -674,17 +881,45 @@ async function enviarSolicitacao() {
 function renderPreviewMT671(res) {
   const ssis = (res && res.ssis) || [];
   if (!ssis.length) return '<p class="mut">Nada reconhecido na mensagem.</p>';
-  return ssis.map(s => `<div class="sub">
+  const det = (res && res.detalhes) || [];
+  let html = '';
+  // Cabeçalho da mensagem (sequência A / GENL) — campos de conformidade.
+  if (res && (res.funcao || res.submetente || res.tipo_atualizacao || (res.linkagens || []).length)) {
+    const link = (res.linkagens || []).map(l => `${l.tipo} ${escHtml(l.referencia)}`).join(', ');
+    const ct = res.contato_submetente || {};
+    const ctTxt = [ct.area, ct.pessoa, ct.email, ct.telefone].filter(Boolean).map(escHtml).join(' · ');
+    html += `<div class="sub"><div class="kv">
+      <div class=k>Função (:23G)</div><div><span class=pill>${escHtml(res.funcao || '—')}</span>${res.subfuncao ? ' <span class=pill>' + escHtml(res.subfuncao) + '</span>' : ''}</div>
+      <div class=k>Remetente / Submetente</div><div>${escHtml(res.remetente || '—')} / <b>${escHtml(res.submetente || '—')}</b></div>
+      <div class=k>Tipo atualização (:22F UDTP)</div><div>${escHtml(res.tipo_atualizacao || '—')}</div>
+      ${res.conta_safe ? `<div class=k>Conta custódia (:97A SAFE)</div><div>${escHtml(res.conta_safe)}</div>` : ''}
+      ${link ? `<div class=k>Ligações (A1 LINK)</div><div>${link}</div>` : ''}
+      ${ctTxt ? `<div class=k>Contato (:95a CONT)</div><div>✉ ${ctTxt}</div>` : ''}
+    </div></div>`;
+  }
+  html += ssis.map((s, i) => {
+    const d = det[i] || {};
+    const extras = [
+      d.ref_ssi ? `Ref SSI ${escHtml(d.ref_ssi)}` : '',
+      d.proposito ? `Propósito ${escHtml(d.proposito)}` : '',
+      d.indicador_effd ? `Vig. ${escHtml(d.indicador_effd)}` : '',
+      d.metodo_pagamento ? `Pagto ${escHtml(d.metodo_pagamento)}` : '',
+    ].filter(Boolean).join(' · ');
+    return `<div class="sub">
+    <div class="mut" style="margin-bottom:4px">SSI ${i + 1}${extras ? ' — ' + extras : ''}</div>
     <div class="kv">
       <div class=k>Contraparte (BIC)</div><div>${s.bic || '<span class=mut>— não reconhecido</span>'}</div>
-      <div class=k>Moeda</div><div>${s.moeda || '—'}</div>
-      <div class=k>Produtos (:22F)</div><div>${(s.produtos || []).join(', ') || '—'}</div>
+      <div class=k>Moeda (:11A SETT)</div><div>${s.moeda || '—'}</div>
+      <div class=k>Produtos (:22F MARK)</div><div>${(s.produtos || []).join(', ') || '—'}</div>
       <div class=k>Preferência</div><div>${s.preferencia || 'PREF'}</div>
-      <div class=k>Vigência</div><div>${s.vigente_de || '—'}</div>
-      ${(s.intermediarios || []).map((p, i) => `<div class=k>Intermediário ${i + 1}</div><div>${descPersona(p)}</div>`).join('')}
-      <div class=k>Banqueiro</div><div>${descPersona(s.banqueiro)}</div>
-      <div class=k>Beneficiário</div><div>${descPersona(s.beneficiario)}</div>
-    </div></div>`).join('');
+      <div class=k>Vigência (:98a EFFD)</div><div>${s.vigente_de || '—'}</div>
+      ${(s.intermediarios || []).map((p, j) => `<div class=k>Intermediário ${j + 1}</div><div>${descPersona(p)}</div>`).join('')}
+      <div class=k>Banqueiro (:95a ACCW)</div><div>${descPersona(s.banqueiro)}</div>
+      <div class=k>Beneficiário (:95a BENM)</div><div>${descPersona(s.beneficiario)}</div>
+      ${s.instrucoes ? `<div class=k>Instruções (:70E)</div><div>${escHtml(s.instrucoes).replace(/\n/g, '<br>')}</div>` : ''}
+    </div></div>`;
+  }).join('');
+  return html;
 }
 async function previewMT671() {
   const texto = $('#mt_texto').value;
@@ -727,6 +962,16 @@ async function decidir(id, acao) {
   catch (e) { flash(e.message, false); }
 }
 
+async function verificarAudit() {
+  const el = $('#audit_integridade');
+  el.innerHTML = '<span class=mut>verificando…</span>';
+  try {
+    const r = await api('GET', '/api/v1/auditoria/verificar');
+    el.innerHTML = r.integra
+      ? '<span class="pill" style="background:#2a6;color:#fff">✓ íntegra</span>'
+      : '<span class="pill" style="background:#a33;color:#fff">✗ adulterada no evento #' + r.evento_adulterado + '</span>';
+  } catch (e) { el.innerHTML = '<span class=mut>' + e.message + '</span>'; }
+}
 async function carregarAudit() {
   try {
     const lista = await api('GET', '/api/v1/auditoria?limite=100');
@@ -736,6 +981,155 @@ async function carregarAudit() {
         <td>${e.ator}</td><td><code>${e.acao}</code></td><td>${e.detalhe || ''}</td></tr>`).join('')}</tbody></table>`;
   } catch (e) { flash(e.message, false); }
 }
+
+// ---- Alertas ----
+async function atualizarBadgeAlertas() {
+  try {
+    const r = await api('GET', '/api/v1/alertas?contar=1');
+    const n = (r && r.nao_lidos) || 0;
+    const b = $('#badge_alertas');
+    if (n > 0) { b.textContent = n; b.style.display = ''; } else { b.style.display = 'none'; }
+  } catch (e) { /* silencioso */ }
+}
+async function carregarAlertas() {
+  const soNaoLidos = $('#al_nao_lidos').checked;
+  try {
+    const lista = await api('GET', '/api/v1/alertas' + (soNaoLidos ? '?nao_lidos=1' : ''));
+    if (!lista || !lista.length) { $('#tabela_alertas').innerHTML = '<p class=mut>Nenhum alerta.</p>'; return; }
+    $('#tabela_alertas').innerHTML = `<table><thead><tr><th>Quando</th><th>Tipo</th><th>Mensagem</th><th>SSI</th><th></th></tr></thead>
+      <tbody>${lista.map(a => `<tr style="${a.lido ? 'opacity:.55' : ''}">
+        <td class=mut>${new Date(a.em).toLocaleString('pt-BR')}</td>
+        <td><span class="pill">${escHtml(a.tipo)}</span></td>
+        <td>${escHtml(a.mensagem || '')}</td>
+        <td class=mut>${escHtml(a.ssi_ref || '—')}</td>
+        <td>${a.lido ? '<span class=mut>lido</span>' : `<button class="sm" onclick="marcarLido(${a.id})">marcar lido</button>`}</td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+async function marcarLido(id) {
+  try { await api('POST', '/api/v1/alertas/' + id + '/lido'); carregarAlertas(); atualizarBadgeAlertas(); }
+  catch (e) { flash(e.message, false); }
+}
+
+// ---- Usuários (admin) ----
+async function carregarUsuarios() {
+  try {
+    const lista = await api('GET', '/api/v1/usuarios');
+    if (!lista || !lista.length) { $('#tabela_usuarios').innerHTML = '<p class=mut>Nenhum usuário.</p>'; return; }
+    $('#tabela_usuarios').innerHTML = `<table><thead><tr><th>Login</th><th>Nome</th><th>Papéis</th><th>Ativo</th><th></th></tr></thead>
+      <tbody>${lista.map(u => `<tr>
+        <td><b>${escHtml(u.login)}</b></td><td>${escHtml(u.nome || '')}</td>
+        <td>${(u.papeis || []).map(p => `<span class=pill>${escHtml(p)}</span>`).join(' ')}</td>
+        <td>${u.ativo ? '<span class="pill" style="background:#2a6;color:#fff">sim</span>' : '<span class="pill">não</span>'}</td>
+        <td><button class="sm" onclick='editarUsuario(${JSON.stringify(u)})'>editar</button></td>
+      </tr>`).join('')}</tbody></table>`;
+  } catch (e) { flash(e.message, false); }
+}
+function editarUsuario(u) {
+  $('#u_login').value = u.login; $('#u_nome_in').value = u.nome || ''; $('#u_senha').value = '';
+  document.querySelectorAll('#u_papeis_chk input').forEach(c => { c.checked = (u.papeis || []).indexOf(c.value) >= 0; });
+  window.scrollTo(0, 0);
+}
+async function salvarUsuario() {
+  const login = $('#u_login').value.trim();
+  if (!login) { flash('Informe o login.', false); return; }
+  const papeis = Array.from(document.querySelectorAll('#u_papeis_chk input:checked')).map(c => c.value);
+  const body = { login, nome: $('#u_nome_in').value.trim(), senha: $('#u_senha').value, papeis, ativo: true };
+  try {
+    await api('POST', '/api/v1/usuarios', body);
+    flash('Usuário salvo.', true);
+    $('#u_login').value = ''; $('#u_nome_in').value = ''; $('#u_senha').value = '';
+    document.querySelectorAll('#u_papeis_chk input').forEach(c => c.checked = false);
+    carregarUsuarios();
+  } catch (e) { flash(e.message, false); }
+}
+
+async function gerarBackup() {
+  const el = $('#backup_res');
+  el.innerHTML = '<span class=mut>gerando…</span>';
+  try {
+    const r = await api('POST', '/api/v1/backup');
+    el.innerHTML = '<span class="pill" style="background:#2a6;color:#fff">✓ ' + escHtml(r.arquivo) + '</span>';
+  } catch (e) { el.innerHTML = '<span class=mut>' + e.message + '</span>'; }
+}
+
+// ---- Painel (dashboard) ----
+async function carregarPainel() {
+  try {
+    const d = await api('GET', '/api/v1/dashboard');
+    const card = (n, rot, aba, alerta) =>
+      `<div class="pcard${alerta && n > 0 ? ' alerta' : ''}" onclick="irParaAba('${aba}')"><div class="n">${n}</div><div class="r">${rot}</div></div>`;
+    $('#painel_cards').innerHTML =
+      card(d.ssi_ativas, 'SSIs ativas', 'consulta') +
+      card(d.ssi_nostro, 'Nostro', 'consulta') +
+      card(d.ssi_vostro, 'Vostro', 'consulta') +
+      card(d.sem_eq3, 'Pendências EQ3', 'eq3', true) +
+      card(d.mt670_pendentes, 'MT670 a enviar', 'mt670', true) +
+      card(d.solic_pendentes, 'Aprovações pendentes', 'solic', true) +
+      card(d.sancoes, 'BICs em sanção', 'sancoes') +
+      card(d.alertas_nao_lidos, 'Alertas não lidos', 'alertas', true) +
+      card(d.ssi_total, 'Total (histórico)', 'consulta');
+  } catch (e) { $('#painel_cards').innerHTML = '<p class=mut>' + e.message + '</p>'; }
+}
+
+// ---- Exportação ----
+// Baixa via fetch+blob para poder enviar o Bearer (um link direto não leva header).
+async function exportar(formato) {
+  const p = new URLSearchParams();
+  ['bic', 'eq3', 'moeda', 'produto'].forEach(k => { const v = $('#q_' + k).value.trim(); if (v) p.set(k, v); });
+  if ($('#q_todos').checked) p.set('todos', '1');
+  p.set('formato', formato);
+  try {
+    const r = await fetch('/api/v1/ssi/export?' + p.toString(), { headers: cabecalhos({}) });
+    if (!r.ok) { tratar401(r.status); throw new Error('HTTP ' + r.status); }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ssi-export.' + formato;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { flash('Falha ao exportar: ' + e.message, false); }
+}
+
+// ---- Versões (histórico + diff) ----
+async function verVersoes(id) {
+  try {
+    const vs = await api('GET', '/api/v1/ssi/' + id + '/versoes');
+    if (!vs || !vs.length) { abrirModal('<p class=mut>Sem versões registradas.</p>'); return; }
+    const resumo = s => ({
+      BIC: s.bic, Tipo: s.tipo, EQ3: s.eq3 || '—', Moeda: s.moeda,
+      Produtos: (s.produtos || []).join(' '), Preferência: s.preferencia,
+      Status: s.status, Banqueiro: (s.banqueiro && s.banqueiro.bic) || '—',
+      Beneficiário: (s.beneficiario && s.beneficiario.bic) || '—',
+      'Vigência de': s.vigente_de || '—', 'Vigência até': s.vigente_ate || '—',
+      Instruções: s.instrucoes || '—'
+    });
+    let html = `<h2 style="margin-top:0">Histórico da SSI #${id} <span class="mut">(${vs.length} versão/versões)</span></h2>`;
+    vs.forEach((v, i) => {
+      const atual = resumo(v.snapshot);
+      const ant = i > 0 ? resumo(vs[i - 1].snapshot) : null;
+      const linhas = Object.keys(atual).map(k => {
+        const now = atual[k], prev = ant ? ant[k] : null;
+        const mudou = ant && String(prev) !== String(now);
+        const valor = mudou
+          ? `<span class="diff-old">${escHtml(String(prev))}</span> → <span class="diff-new">${escHtml(String(now))}</span>`
+          : escHtml(String(now));
+        return `<tr class="diffrow"><td class="mut" style="width:120px">${k}</td><td>${valor}</td></tr>`;
+      }).join('');
+      html += `<div class="bloco"><div style="display:flex;justify-content:space-between">
+        <b>v${v.versao}</b>
+        <span class="mut">${new Date(v.criado_em).toLocaleString('pt-BR')} · ${escHtml(v.origem || '')}${v.ref_mensagem ? ' · ' + escHtml(v.ref_mensagem) : ''} · ${escHtml(v.criado_por || '')}</span>
+      </div><table style="margin-top:6px"><tbody>${linhas}</tbody></table></div>`;
+    });
+    abrirModal(html);
+  } catch (e) { flash(e.message, false); }
+}
+function abrirModal(html) {
+  $('#modal_body').innerHTML = html + '<div class="acoes" style="margin-top:12px"><button class="sm" onclick="fecharModal()">Fechar</button></div>';
+  $('#modal').hidden = false;
+}
+
+bootAuth();
 </script>
 </body>
 </html>

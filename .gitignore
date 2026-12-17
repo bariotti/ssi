@@ -8,3 +8,7 @@
 *.db-wal
 *.db-shm
 /ssi.db-*
+
+# Snapshots de backup gerados em runtime
+/backups/
+backups/

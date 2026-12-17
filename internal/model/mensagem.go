@@ -11,3 +11,12 @@ type MensagemBruta struct {
 	Conteudo   string    `json:"conteudo"`
 	Origem     string    `json:"origem"`
 }
+
+// BICBloqueado é um BIC em lista de restrição (sanções/embargo): SSIs que o
+// envolvam não podem ser aplicadas (RN-013).
+type BICBloqueado struct {
+	BIC       string    `json:"bic"`
+	Motivo    string    `json:"motivo,omitempty"`
+	CriadoEm  time.Time `json:"criado_em"`
+	CriadoPor string    `json:"criado_por,omitempty"`
+}

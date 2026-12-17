@@ -25,6 +25,9 @@ func main() {
 	defer conn.Close()
 
 	svc := service.New(repository.New(conn))
+	if err := svc.GarantirAdminInicial(); err != nil {
+		log.Printf("aviso: seed de admin inicial: %v", err)
+	}
 	h := handler.New(svc, webui.AppHTML)
 
 	porta := env("SSI_PORT", "8080")

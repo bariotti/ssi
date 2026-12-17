@@ -2,11 +2,14 @@
 package repository
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -155,6 +158,9 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 		args = append(args, moeda)
 	}
 	if !incluirInativas {
+		// A vigência (vigente_de/ate) é um DADO exposto via API; a regra de data é
+		// aplicada pelos sistemas consumidores, não aqui. A consulta só oculta SSIs
+		// inativas (canceladas). SSIs com vigência futura ou expirada continuam vindo.
 		where = append(where, "status=?")
 		args = append(args, model.SSIAtiva)
 	}
@@ -198,6 +204,54 @@ func (r *Repo) Consultar(bic, moeda, produto, eq3 string, semEQ3, incluirInativa
 		}
 	}
 	return out, nil
+}
+
+// Backup gera um snapshot consistente do banco em `destino` usando VACUUM INTO
+// (lê sob transação, sem travar escritas por muito tempo). O arquivo destino
+// não pode existir — o SQLite recusa sobrescrever.
+func (r *Repo) Backup(destino string) error {
+	// VACUUM INTO não aceita parâmetro vinculado; o destino é controlado pela
+	// aplicação (não vem do usuário), então interpolamos com aspas escapadas.
+	alvo := strings.ReplaceAll(destino, "'", "''")
+	_, err := r.db.Exec("VACUUM INTO '" + alvo + "'")
+	return err
+}
+
+// Resumo agrega contadores para o painel inicial (dashboard). A vigência não
+// filtra nada aqui: os contadores de SSI consideram todas as ativas (a regra de
+// data fica a cargo dos sistemas que consomem a API).
+func (r *Repo) Resumo() (map[string]int, error) {
+	um := func(q string, args ...any) (int, error) {
+		var n int
+		err := r.db.QueryRow(q, args...).Scan(&n)
+		return n, err
+	}
+	res := map[string]int{}
+	type par struct {
+		chave string
+		q     string
+		args  []any
+	}
+	ativa := "status='" + model.SSIAtiva + "'"
+	consultas := []par{
+		{"ssi_total", "SELECT COUNT(*) FROM ssi", nil},
+		{"ssi_ativas", "SELECT COUNT(*) FROM ssi WHERE " + ativa, nil},
+		{"ssi_nostro", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND " + ativa, []any{model.SSINostro}},
+		{"ssi_vostro", "SELECT COUNT(*) FROM ssi WHERE tipo<>? AND " + ativa, []any{model.SSINostro}},
+		{"sem_eq3", "SELECT COUNT(*) FROM ssi WHERE (eq3 IS NULL OR eq3='') AND tipo<>? AND " + ativa, []any{model.SSINostro}},
+		{"mt670_pendentes", "SELECT COUNT(*) FROM ssi WHERE tipo=? AND mt670_pendente=1 AND status=?", []any{model.SSINostro, model.SSIAtiva}},
+		{"solic_pendentes", "SELECT COUNT(*) FROM solicitacao WHERE status=?", []any{model.SolicPendente}},
+		{"sancoes", "SELECT COUNT(*) FROM bic_bloqueado", nil},
+		{"alertas_nao_lidos", "SELECT COUNT(*) FROM alerta WHERE lido=0", nil},
+	}
+	for _, c := range consultas {
+		n, err := um(c.q, c.args...)
+		if err != nil {
+			return nil, err
+		}
+		res[c.chave] = n
+	}
+	return res, nil
 }
 
 // ObterPorID carrega uma SSI com a cadeia de intermediários.
@@ -260,6 +314,30 @@ func (r *Repo) ConflitoEQ3(bic, eq3 string, excetoID int64) (string, error) {
 		return "", err
 	}
 	return "", nil
+}
+
+// RefMT671JaProcessada diz se já arquivamos uma mensagem MT671 com essa referência
+// (:20C::SEME) — base da idempotência: a mesma mensagem não é reprocessada.
+func (r *Repo) RefMT671JaProcessada(ref string) (bool, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false, nil
+	}
+	var n int
+	err := r.db.QueryRow(`SELECT COUNT(1) FROM mensagem_bruta WHERE ref_mensagem=? AND origem LIKE 'MT671%'`, ref).Scan(&n)
+	return n > 0, err
+}
+
+// ObterPorChave carrega a SSI de uma chave natural (bic+moeda+produtos+preferência).
+func (r *Repo) ObterPorChave(bic, moeda, produtos, preferencia string) (*model.SSI, error) {
+	id, ok, err := r.idPorChave(r.db, strings.ToUpper(strings.TrimSpace(bic)), strings.ToUpper(strings.TrimSpace(moeda)), produtos, preferencia)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNaoEncontrado
+	}
+	return r.ObterPorID(id)
 }
 
 // ChaveEhNostro diz se a chave natural já pertence a uma SSI NOSTRO (nossa).
@@ -553,19 +631,59 @@ func (r *Repo) DecidirSolicitacao(id int64, status, checker, motivo string) erro
 
 func (r *Repo) Auditar(ev model.EventoAuditoria) error {
 	var ssiID any
+	ssiStr := ""
 	if ev.SSIID != nil {
 		ssiID = *ev.SSIID
+		ssiStr = strconv.FormatInt(*ev.SSIID, 10)
 	}
-	_, err := r.db.Exec(`INSERT INTO auditoria (em,ator,acao,ssi_id,detalhe,dados) VALUES (?,?,?,?,?,?)`,
-		fmtT(time.Now()), ev.Ator, ev.Acao, ssiID, ev.Detalhe, ev.Dados)
+	em := fmtT(time.Now())
+	// Encadeamento: hash(prev_hash + campos) — adulterar um evento quebra a cadeia.
+	var prev string
+	r.db.QueryRow(`SELECT hash FROM auditoria ORDER BY id DESC LIMIT 1`).Scan(&prev)
+	h := hashAudit(prev, em, ev.Ator, ev.Acao, ssiStr, ev.Detalhe, ev.Dados)
+	_, err := r.db.Exec(`INSERT INTO auditoria (em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?)`,
+		em, ev.Ator, ev.Acao, ssiID, ev.Detalhe, ev.Dados, prev, h)
 	return err
+}
+
+// hashAudit calcula o SHA-256 (hex) de um evento, encadeado ao hash anterior.
+func hashAudit(prev, em, ator, acao, ssiID, detalhe, dados string) string {
+	sum := sha256.Sum256([]byte(prev + "\x1f" + em + "\x1f" + ator + "\x1f" + acao + "\x1f" + ssiID + "\x1f" + detalhe + "\x1f" + dados))
+	return hex.EncodeToString(sum[:])
+}
+
+// VerificarAuditoria recomputa a cadeia de hashes. Devolve (ok, idDoPrimeiroEventoAdulterado).
+func (r *Repo) VerificarAuditoria() (bool, int64, error) {
+	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash FROM auditoria ORDER BY id`)
+	if err != nil {
+		return false, 0, err
+	}
+	defer rows.Close()
+	prev := ""
+	for rows.Next() {
+		var id int64
+		var em, ator, acao, detalhe, dados, ph, h string
+		var ssiID sql.NullInt64
+		if err := rows.Scan(&id, &em, &ator, &acao, &ssiID, &detalhe, &dados, &ph, &h); err != nil {
+			return false, 0, err
+		}
+		ssiStr := ""
+		if ssiID.Valid {
+			ssiStr = strconv.FormatInt(ssiID.Int64, 10)
+		}
+		if ph != prev || hashAudit(prev, em, ator, acao, ssiStr, detalhe, dados) != h {
+			return false, id, nil
+		}
+		prev = h
+	}
+	return true, 0, rows.Err()
 }
 
 func (r *Repo) ListarAuditoria(limite int) ([]model.EventoAuditoria, error) {
 	if limite <= 0 {
 		limite = 200
 	}
-	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados FROM auditoria ORDER BY id DESC LIMIT ?`, limite)
+	rows, err := r.db.Query(`SELECT id,em,ator,acao,ssi_id,detalhe,dados,prev_hash,hash FROM auditoria ORDER BY id DESC LIMIT ?`, limite)
 	if err != nil {
 		return nil, err
 	}
@@ -575,7 +693,7 @@ func (r *Repo) ListarAuditoria(limite int) ([]model.EventoAuditoria, error) {
 		var ev model.EventoAuditoria
 		var em string
 		var ssiID sql.NullInt64
-		if err := rows.Scan(&ev.ID, &em, &ev.Ator, &ev.Acao, &ssiID, &ev.Detalhe, &ev.Dados); err != nil {
+		if err := rows.Scan(&ev.ID, &em, &ev.Ator, &ev.Acao, &ssiID, &ev.Detalhe, &ev.Dados, &ev.PrevHash, &ev.Hash); err != nil {
 			return nil, err
 		}
 		ev.Em = parseT(em)
@@ -620,6 +738,73 @@ func (r *Repo) MensagemDaSSI(ssiID int64) (*model.MensagemBruta, error) {
 	return &m, nil
 }
 
+// ---- Triagem de sanções / embargo (denylist de BICs) ----
+
+// ListarBICsBloqueados devolve a lista de restrição.
+func (r *Repo) ListarBICsBloqueados() ([]model.BICBloqueado, error) {
+	rows, err := r.db.Query(`SELECT bic,motivo,criado_em,criado_por FROM bic_bloqueado ORDER BY bic`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.BICBloqueado
+	for rows.Next() {
+		var b model.BICBloqueado
+		var criado string
+		if err := rows.Scan(&b.BIC, &b.Motivo, &criado, &b.CriadoPor); err != nil {
+			return nil, err
+		}
+		b.CriadoEm = parseT(criado)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// BloquearBIC adiciona (ou atualiza o motivo de) um BIC na lista de restrição.
+func (r *Repo) BloquearBIC(bic, motivo, ator string) error {
+	bic = strings.ToUpper(strings.TrimSpace(bic))
+	if bic == "" {
+		return model.ErrCampo("informe o BIC a bloquear")
+	}
+	_, err := r.db.Exec(`INSERT INTO bic_bloqueado (bic,motivo,criado_em,criado_por) VALUES (?,?,?,?)
+		ON CONFLICT(bic) DO UPDATE SET motivo=excluded.motivo`, bic, strings.TrimSpace(motivo), fmtT(time.Now()), ator)
+	return err
+}
+
+// DesbloquearBIC remove um BIC da lista de restrição.
+func (r *Repo) DesbloquearBIC(bic string) error {
+	_, err := r.db.Exec(`DELETE FROM bic_bloqueado WHERE bic=?`, strings.ToUpper(strings.TrimSpace(bic)))
+	return err
+}
+
+// TriagemBICs devolve o primeiro BIC da lista que esteja restrito (e o motivo),
+// ou "" se nenhum. Consulta em um único SELECT.
+func (r *Repo) TriagemBICs(bics []string) (string, string, error) {
+	var limpos []any
+	visto := map[string]bool{}
+	for _, b := range bics {
+		b = strings.ToUpper(strings.TrimSpace(b))
+		if b == "" || visto[b] {
+			continue
+		}
+		visto[b] = true
+		limpos = append(limpos, b)
+	}
+	if len(limpos) == 0 {
+		return "", "", nil
+	}
+	ph := strings.TrimRight(strings.Repeat("?,", len(limpos)), ",")
+	var bic, motivo string
+	err := r.db.QueryRow(`SELECT bic,motivo FROM bic_bloqueado WHERE bic IN (`+ph+`) LIMIT 1`, limpos...).Scan(&bic, &motivo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return bic, motivo, nil
+}
+
 // SalvarMensagemBruta arquiva a mensagem recebida (RF-021).
 func (r *Repo) SalvarMensagemBruta(ref, conteudo, origem string) (int64, error) {
 	res, err := r.db.Exec(`INSERT INTO mensagem_bruta (recebida_em,ref_mensagem,conteudo,origem) VALUES (?,?,?,?)`,
@@ -631,8 +816,18 @@ func (r *Repo) SalvarMensagemBruta(ref, conteudo, origem string) (int64, error) 
 }
 
 func traduzErro(err error) error {
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") {
-		return fmt.Errorf("já existe SSI com essa chave (BIC+moeda+produto)")
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	low := strings.ToLower(msg)
+	switch {
+	case strings.Contains(low, "unique"):
+		return model.ErrCampo("já existe SSI com essa chave (BIC+moeda+produto)")
+	case strings.Contains(msg, "EQ3 ja pertence"):
+		return model.ErrCampo("o ID EQ3 já pertence a outra contraparte (restrição do banco)")
+	case strings.Contains(msg, "ja possui outro EQ3"):
+		return model.ErrCampo("a contraparte já possui outro ID EQ3 (restrição do banco)")
 	}
 	return err
 }
